@@ -1,0 +1,456 @@
+{
+ "_note": "Practice reviews written to test the reading step. Not real reviews of a real place.",
+ "place": {
+  "cid": "abc123",
+  "dataId": "0x1:0xabc123",
+  "name": "Practice Ramen House",
+  "address": "1 Test St",
+  "type": "Ramen restaurant",
+  "rating": 4.5,
+  "reviews": 2100,
+  "price": "$$",
+  "thumbnail": null,
+  "lat": null,
+  "lng": null
+ },
+ "reviews": [
+  {
+   "id": "t0",
+   "rating": 5,
+   "text": "Came for the tonkotsu ramen and it did not disappoint. Broth is thick, porky and almost creamy, and the chashu melts. Get there before 6 or you will wait 40 minutes.",
+   "date": "2026-12-10T00:00:00Z",
+   "author": "Tester 1",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test0=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t1",
+   "rating": 5,
+   "text": "Best tonkotsu in the city, period. I also tried the karaage which was crunchy and juicy. Cash only FYI.",
+   "date": "2026-12-02T00:00:00Z",
+   "author": "Tester 2",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t2",
+   "rating": 4,
+   "text": "The Tonkotsu Ramen is what everyone orders and I see why. Noodles had a nice chew. Gyoza were fine, nothing special.",
+   "date": "2026-11-28T00:00:00Z",
+   "author": "Tester 3",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t3",
+   "rating": 2,
+   "text": "Overhyped. Waited an hour for lukewarm miso ramen and the egg was overcooked. Service was rushed.",
+   "date": "2026-11-20T00:00:00Z",
+   "author": "Tester 4",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t4",
+   "rating": 5,
+   "text": "Order the black garlic tonkotsu. That burnt garlic oil on top is unreal. My husband had the spicy miso and loved it too.",
+   "date": "2026-11-18T00:00:00Z",
+   "author": "Tester 5",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test4=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t5",
+   "rating": 5,
+   "text": "tonkotsu tonkotsu tonkotsu. thats the review. ok also the pork buns are great, soft and fatty.",
+   "date": "2026-11-11T00:00:00Z",
+   "author": "Tester 6",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t6",
+   "rating": 3,
+   "text": "Ramen was good but portions are small for the price. The matcha soft serve at the end saved it, really creamy.",
+   "date": "2026-11-05T00:00:00Z",
+   "author": "Tester 7",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t7",
+   "rating": 5,
+   "text": "I dream about their karaage. Crispy outside, so juicy, comes with a yuzu mayo. The tonkotsu broth is rich without being heavy.",
+   "date": "2026-10-30T00:00:00Z",
+   "author": "Tester 8",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t8",
+   "rating": 4,
+   "text": "Solid spot. Had the shoyu ramen, clean and light, good if you find tonkotsu too heavy. Line moves fast at lunch.",
+   "date": "2026-10-22T00:00:00Z",
+   "author": "Tester 9",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test8=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t9",
+   "rating": 1,
+   "text": "Found a hair in my gyoza and the staff barely apologized. Gyoza were also soggy. Won't be back.",
+   "date": "2026-10-15T00:00:00Z",
+   "author": "Tester 10",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t10",
+   "rating": 5,
+   "text": "The spicy miso ramen has a real kick and the ground pork on top is so good. Ask for extra noodles (kaedama), it's only two dollars.",
+   "date": "2026-10-09T00:00:00Z",
+   "author": "Tester 11",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t11",
+   "rating": 5,
+   "text": "Everything was amazing!! Food, vibes, service. Will return.",
+   "date": "2026-10-01T00:00:00Z",
+   "author": "Tester 12",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t12",
+   "rating": 4,
+   "text": "Tonkotsu was excellent. Chashu rice bowl was dry though, skip it. They don't take reservations so put your name down and walk around.",
+   "date": "2026-09-25T00:00:00Z",
+   "author": "Tester 13",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test12=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t13",
+   "rating": 5,
+   "text": "Hands down the best bowl of tonkotsu ramen I've had outside Japan. The broth coats the spoon. Pork buns were a great starter.",
+   "date": "2026-09-17T00:00:00Z",
+   "author": "Tester 14",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t14",
+   "rating": 4,
+   "text": "Loved the karaage and the tonkotsu. The vegetarian ramen my friend got was bland, she said it tasted like hot water with noodles.",
+   "date": "2026-09-08T00:00:00Z",
+   "author": "Tester 15",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t15",
+   "rating": 5,
+   "text": "Get the black garlic tonkotsu ramen and add an egg. The egg is jammy and marinated. Trust me.",
+   "date": "2026-08-30T00:00:00Z",
+   "author": "Tester 16",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t16",
+   "rating": 3,
+   "text": "Decent ramen. I had the tonkotsu, it was a bit too salty for me. Edamame was edamame.",
+   "date": "2026-08-21T00:00:00Z",
+   "author": "Tester 17",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test16=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t17",
+   "rating": 5,
+   "text": "La mejor sopa ramen tonkotsu que he probado. El caldo es increíble y el karaage muy crujiente.",
+   "date": "2026-08-12T00:00:00Z",
+   "author": "Tester 18",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t18",
+   "rating": 5,
+   "text": "Pork buns!!! Two per order, pillowy bun, thick slice of belly. Also the tonkotsu obviously.",
+   "date": "2026-08-03T00:00:00Z",
+   "author": "Tester 19",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t19",
+   "rating": 4,
+   "text": "The spicy miso was great, the heat builds. Matcha soft serve is a must for dessert. Parking is tough, take transit.",
+   "date": "2026-07-26T00:00:00Z",
+   "author": "Tester 20",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t20",
+   "rating": 2,
+   "text": "Vegetarian ramen was flavorless and the tofu was cold in the middle. My partner's tonkotsu looked much better.",
+   "date": "2026-07-14T00:00:00Z",
+   "author": "Tester 21",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test20=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t21",
+   "rating": 5,
+   "text": "We shared karaage, gyoza and two bowls of tonkotsu. Karaage was the star. Gyoza were just ok.",
+   "date": "2026-07-02T00:00:00Z",
+   "author": "Tester 22",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t22",
+   "rating": 5,
+   "text": "Rich creamy broth, perfect noodles. The tonkotsu here ruined other ramen for me.",
+   "date": "2026-06-20T00:00:00Z",
+   "author": "Tester 23",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t23",
+   "rating": 4,
+   "text": "Tried the tsukemen (dipping noodles), thick noodles and an intense fish and pork dip. Not for everyone but I liked it.",
+   "date": "2026-06-11T00:00:00Z",
+   "author": "Tester 24",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t24",
+   "rating": 5,
+   "text": "Black garlic tonkotsu is the move. Smoky, deep, garlicky. Karaage was hot and crisp.",
+   "date": "2026-05-30T00:00:00Z",
+   "author": "Tester 25",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test24=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t25",
+   "rating": 3,
+   "text": "It's fine. Tonkotsu ramen was good but I don't get the hour long line. Yuzu lemonade was refreshing at least.",
+   "date": "2026-05-18T00:00:00Z",
+   "author": "Tester 26",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t26",
+   "rating": 5,
+   "text": "Their spicy miso ramen is my go to. Also love the yuzu lemonade, tart and not too sweet.",
+   "date": "2026-05-05T00:00:00Z",
+   "author": "Tester 27",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t27",
+   "rating": 5,
+   "text": "Great service, cozy room. We had the tonkotsu and the shoyu, both excellent. Come on a weekday, no wait at all.",
+   "date": "2026-04-22T00:00:00Z",
+   "author": "Tester 28",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t28",
+   "rating": 4,
+   "text": "Chashu was the best part of my tonkotsu, torched and smoky. Wish there was more of it.",
+   "date": "2026-04-10T00:00:00Z",
+   "author": "Tester 29",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test28=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t29",
+   "rating": 1,
+   "text": "Chashu rice bowl was dry and tiny for 14 dollars. Felt ripped off.",
+   "date": "2026-03-28T00:00:00Z",
+   "author": "Tester 30",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t30",
+   "rating": 5,
+   "text": "The matcha soft serve is so good I came back the next day just for that. Oh and the ramen is great.",
+   "date": "2026-03-15T00:00:00Z",
+   "author": "Tester 31",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t31",
+   "rating": 5,
+   "text": "Tonkotsu ramen with extra chashu. Perfect bowl. Staff was friendly even with the crowd.",
+   "date": "2026-03-01T00:00:00Z",
+   "author": "Tester 32",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t32",
+   "rating": 4,
+   "text": "Karaage chicken is fantastic, get it with the yuzu mayo. Tonkotsu was very good, miso was a little flat.",
+   "date": "2025-12-12T00:00:00Z",
+   "author": "Tester 33",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test32=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t33",
+   "rating": 5,
+   "text": "Came on a rainy Tuesday and walked right in. Black garlic ramen was incredible.",
+   "date": "2025-10-20T00:00:00Z",
+   "author": "Tester 34",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t34",
+   "rating": 4,
+   "text": "Good pork buns, good tonkotsu, loud room. Cash only so hit the ATM first.",
+   "date": "2025-08-08T00:00:00Z",
+   "author": "Tester 35",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t35",
+   "rating": 5,
+   "text": "Tsukemen was outstanding, the dipping broth is so concentrated. Tonkotsu is the classic though.",
+   "date": "2025-05-17T00:00:00Z",
+   "author": "Tester 36",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t36",
+   "rating": 3,
+   "text": "Gyoza were greasy and the wrappers fell apart. Ramen was solid.",
+   "date": "2024-11-02T00:00:00Z",
+   "author": "Tester 37",
+   "link": null,
+   "images": [
+    "https://lh3.googleusercontent.com/test36=w100-h100"
+   ],
+   "likes": 0
+  },
+  {
+   "id": "t37",
+   "rating": 5,
+   "text": "Their tonkotsu is everything people say. Thick, milky broth, springy noodles.",
+   "date": "2024-07-19T00:00:00Z",
+   "author": "Tester 38",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t38",
+   "rating": 5,
+   "text": "Lovely date night. Not sure what I ordered but it was tasty!",
+   "date": "2024-03-03T00:00:00Z",
+   "author": "Tester 39",
+   "link": null,
+   "images": [],
+   "likes": 0
+  },
+  {
+   "id": "t39",
+   "rating": 4,
+   "text": "Had the karaage and a beer at the bar. Karaage is some of the best fried chicken around.",
+   "date": "2023-09-09T00:00:00Z",
+   "author": "Tester 40",
+   "link": null,
+   "images": [],
+   "likes": 0
+  }
+ ],
+ "topics": [
+  {
+   "keyword": "tonkotsu",
+   "mentions": 380
+  },
+  {
+   "keyword": "karaage",
+   "mentions": 141
+  },
+  {
+   "keyword": "line",
+   "mentions": 200
+  },
+  {
+   "keyword": "pork buns",
+   "mentions": 77
+  }
+ ]
+}

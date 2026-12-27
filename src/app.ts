@@ -1,0 +1,283 @@
+import { Hono, type Context } from "hono";
+import { analyze, type Progress } from "./analyze.ts";
+import { now, type Bindings } from "./env.ts";
+import { searchPlaces, SourceError } from "./serp.ts";
+import type { Ask } from "./tag.ts";
+import { clean, fold, slug } from "./text.ts";
+import type { Analysis, Place } from "./types.ts";
+
+const app = new Hono<{ Bindings: Bindings }>();
+type C = Context<{ Bindings: Bindings }>;
+
+const DAY = 86_400_000;
+const FRESH = 30 * DAY; // how long a read of a restaurant is trusted
+const SEARCH_FRESH = 14 * DAY;
+const DAILY_LOOKUPS = 6; // new restaurants one visitor can have read in a day
+const DAILY_SEARCHES = 40;
+const CALLS_PER_LOOKUP = 3;
+const DEFAULT_CAP = 240; // of SerpApi's free 250 a month
+const DEFAULT_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
+
+// ---------- Limits
+
+const month = () => now().slice(0, 7);
+const today = () => now().slice(0, 10);
+
+/** A stand-in for the visitor that changes daily and can't be turned back into an IP address. */
+async function visitor(c: C): Promise<string> {
+  const ip = c.req.header("CF-Connecting-IP") ?? "local";
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${today()}:${ip}`));
+  return [...new Uint8Array(hash).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function used(db: D1Database, bucket: string, who: string): Promise<number> {
+  const row = await db.prepare("SELECT n FROM usage WHERE bucket = ? AND who = ?").bind(bucket, who).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+async function bump(db: D1Database, bucket: string, who: string, by = 1): Promise<void> {
+  if (by <= 0) return;
+  await db
+    .prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, ?) ON CONFLICT (bucket, who) DO UPDATE SET n = n + excluded.n")
+    .bind(bucket, who, by)
+    .run();
+}
+
+const source = (env: Bindings) => ({ key: env.SERPAPI_KEY, url: env.SOURCE_URL });
+const cap = (env: Bindings) => Number(env.SERP_MONTHLY_CAP) || DEFAULT_CAP;
+const callsLeft = async (env: Bindings) => cap(env) - (await used(env.DB, `source:${month()}`, "all"));
+
+const fail = (c: C, status: 400 | 404 | 429 | 502 | 503, error: string, message: string) => c.json({ error, message }, status);
+
+function sourceFailure(c: C, e: unknown) {
+  if (e instanceof SourceError) {
+    if (e.code === "no_key") return fail(c, 503, "off", e.message);
+    if (e.code === "quota") return fail(c, 429, "budget", e.message);
+  }
+  console.error("source", e);
+  return fail(c, 502, "source", "Couldn't reach Google Maps reviews just now. Try again in a minute.");
+}
+
+// ---------- Search
+
+const num = (v: unknown) => {
+  const n = typeof v === "string" && v.trim() ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+
+async function topDishes(db: D1Database, cids: string[]): Promise<Map<string, string | null>> {
+  if (!cids.length) return new Map();
+  const { results } = await db
+    .prepare(`SELECT cid, top_dish FROM analyses WHERE cid IN (${cids.map(() => "?").join(",")})`)
+    .bind(...cids)
+    .all<{ cid: string; top_dish: string | null }>();
+  return new Map(results.map((r) => [r.cid, r.top_dish]));
+}
+
+app.get("/api/search", async (c) => {
+  const q = clean(c.req.query("q") ?? "").slice(0, 80);
+  if (q.length < 2) return c.json({ places: [] });
+
+  // Results lean toward where the visitor is. Cloudflare's guess from the connection is enough.
+  const cf = (c.req.raw as Request & { cf?: { latitude?: string; longitude?: string } }).cf;
+  const lat = num(c.req.query("lat")) ?? num(cf?.latitude);
+  const lng = num(c.req.query("lng")) ?? num(cf?.longitude);
+  const near = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+  const key = `${fold(q)}|${near ? `${near.lat.toFixed(1)},${near.lng.toFixed(1)}` : ""}`;
+
+  let places: Place[] | null = null;
+  const saved = await c.env.DB.prepare("SELECT json, created_at FROM searches WHERE key = ?").bind(key).first<{ json: string; created_at: string }>();
+  if (saved && Date.now() - Date.parse(saved.created_at) < SEARCH_FRESH) places = JSON.parse(saved.json);
+
+  if (!places) {
+    if (!c.env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
+    const who = await visitor(c);
+    if ((await used(c.env.DB, `search:${today()}`, who)) >= DAILY_SEARCHES) {
+      return fail(c, 429, "slow_down", "That's a lot of searching for one day. Come back tomorrow.");
+    }
+    if ((await callsLeft(c.env)) < 1) return fail(c, 429, "budget", "This month's free lookups are used up. Places already read still work.");
+
+    let spent = 0;
+    try {
+      places = await searchPlaces(source(c.env), q, near, () => spent++);
+    } catch (e) {
+      return sourceFailure(c, e);
+    } finally {
+      c.executionCtx.waitUntil(bump(c.env.DB, `source:${month()}`, "all", spent));
+    }
+    const t = now();
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT OR REPLACE INTO searches (key, json, created_at) VALUES (?, ?, ?)").bind(key, JSON.stringify(places), t),
+      c.env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, 1) ON CONFLICT (bucket, who) DO UPDATE SET n = n + 1").bind(`search:${today()}`, who),
+      ...places.map((p) =>
+        c.env.DB.prepare(
+          "INSERT INTO places (cid, data_id, name, json, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (cid) DO UPDATE SET data_id = excluded.data_id, name = excluded.name, json = excluded.json, seen_at = excluded.seen_at",
+        ).bind(p.cid, p.dataId, p.name, JSON.stringify(p), t),
+      ),
+    ]);
+  }
+
+  const tops = await topDishes(c.env.DB, places.map((p) => p.cid));
+  return c.json({
+    places: places.map((p) => ({ ...p, slug: `${slug(p.name)}-${p.cid}`, read: tops.has(p.cid), topDish: tops.get(p.cid) ?? null })),
+  });
+});
+
+// ---------- One restaurant
+
+type Stored = { place: Place | null; analysis: Analysis | null; stale: boolean };
+
+async function load(db: D1Database, cid: string): Promise<Stored> {
+  const [p, a] = await db.batch<{ json: string; created_at?: string }>([
+    db.prepare("SELECT json FROM places WHERE cid = ?").bind(cid),
+    db.prepare("SELECT json, created_at FROM analyses WHERE cid = ?").bind(cid),
+  ]);
+  const analysis = a.results[0] ? (JSON.parse(a.results[0].json) as Analysis) : null;
+  const place = p.results[0] ? (JSON.parse(p.results[0].json) as Place) : (analysis?.place ?? null);
+  const stale = !!analysis && Date.now() - Date.parse(a.results[0].created_at!) > FRESH;
+  return { place, analysis, stale };
+}
+
+const validCid = (s: string) => /^[0-9a-f]{6,20}$/.test(s);
+
+app.get("/api/place/:cid", async (c) => {
+  const cid = c.req.param("cid");
+  if (!validCid(cid)) return fail(c, 404, "unknown_place", "Can't find that place.");
+  const { place, analysis, stale } = await load(c.env.DB, cid);
+  if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
+  const running = !analysis && !!(await c.env.DB.prepare("SELECT 1 FROM running WHERE cid = ? AND started_at > ?").bind(cid, Date.now() - 120_000).first());
+  return c.json({ place, analysis, stale, running, canRead: !!c.env.SERPAPI_KEY });
+});
+
+function askWith(env: Bindings, model: string): Ask {
+  return async (system, user, schema, maxTokens, attempt = 0) => {
+    const out = await env.AI.run(model as Parameters<Ai["run"]>[0], {
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      response_format: { type: "json_schema", json_schema: schema },
+      max_tokens: maxTokens,
+      // Low for steady answers. A retry gets more room to land somewhere else.
+      temperature: attempt ? 0.5 : 0.1,
+      repetition_penalty: 1.1,
+    } as never);
+    return (out as { response?: unknown })?.response ?? out;
+  };
+}
+
+// Reads a restaurant's reviews. Answers with one JSON object per line: progress, then the result.
+app.post("/api/place/:cid/read", async (c) => {
+  const cid = c.req.param("cid");
+  if (!validCid(cid)) return fail(c, 404, "unknown_place", "Can't find that place.");
+  const env = c.env;
+  const { place, analysis, stale } = await load(env.DB, cid);
+  if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
+  if (analysis && !stale) return c.json({ done: true, analysis });
+
+  if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
+  const who = await visitor(c);
+  if ((await used(env.DB, `read:${today()}`, who)) >= DAILY_LOOKUPS) {
+    return fail(c, 429, "slow_down", `You can have ${DAILY_LOOKUPS} new places read a day. Places already read are always open.`);
+  }
+  if ((await callsLeft(env)) < CALLS_PER_LOOKUP) {
+    return fail(c, 429, "budget", "This month's free lookups are used up. Places already read still work.");
+  }
+
+  // Only one read of a place at a time. A second visitor waits for the first one's result.
+  const mine = await env.DB.prepare(
+    "INSERT INTO running (cid, started_at) VALUES (?, ?) ON CONFLICT (cid) DO UPDATE SET started_at = excluded.started_at WHERE running.started_at < ? RETURNING cid",
+  )
+    .bind(cid, Date.now(), Date.now() - 120_000)
+    .first();
+  if (!mine) return c.json({ running: true }, 202);
+
+  const { readable, writable } = new TransformStream();
+  const writer = writable.getWriter();
+  const enc = new TextEncoder();
+  // Not awaited: if the visitor leaves, the read still finishes and is saved for the next one.
+  const send = (o: object) => void writer.write(enc.encode(JSON.stringify(o) + "\n")).catch(() => {});
+
+  const model = env.AI_MODEL || DEFAULT_MODEL;
+  let spent = 0;
+  const job = (async () => {
+    try {
+      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model }, (p: Progress) => send(p));
+      await env.DB.batch([
+        env.DB.prepare("INSERT OR REPLACE INTO analyses (cid, json, top_dish, created_at) VALUES (?, ?, ?, ?)").bind(
+          cid, JSON.stringify(result), result.dishes[0]?.name ?? null, result.createdAt,
+        ),
+        env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, 1) ON CONFLICT (bucket, who) DO UPDATE SET n = n + 1").bind(`read:${today()}`, who),
+      ]);
+      send({ done: true, analysis: result });
+    } catch (e) {
+      console.error("read", cid, e);
+      const message =
+        e instanceof SourceError && e.code === "quota" ? e.message
+        : e instanceof SourceError ? "Couldn't reach Google Maps reviews just now. Try again in a minute."
+        : e instanceof Error && /couldn't be read/.test(e.message) ? e.message
+        : "Something went wrong reading the reviews. Try again in a minute.";
+      send({ error: "failed", message });
+    } finally {
+      await Promise.allSettled([
+        env.DB.prepare("DELETE FROM running WHERE cid = ?").bind(cid).run(),
+        bump(env.DB, `source:${month()}`, "all", spent),
+      ]);
+      await writer.close().catch(() => {});
+    }
+  })();
+  c.executionCtx.waitUntil(job);
+
+  return new Response(readable, {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" },
+  });
+});
+
+// What others have had read lately. These open instantly and cost nothing.
+app.get("/api/recent", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT a.cid, a.top_dish, p.json FROM analyses a JOIN places p ON p.cid = a.cid WHERE a.top_dish IS NOT NULL ORDER BY a.created_at DESC LIMIT 8",
+  ).all<{ cid: string; top_dish: string; json: string }>();
+  const places = results.map((r) => {
+    const p = JSON.parse(r.json) as Place;
+    return { cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, thumbnail: p.thumbnail, topDish: r.top_dish };
+  });
+  return c.json({ places, searchOn: !!c.env.SERPAPI_KEY }, 200, { "Cache-Control": "public, max-age=60" });
+});
+
+// ---------- Share links: the same page, with a preview card that names the dish
+
+const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+
+app.get("/r/:slug", async (c) => {
+  const page = await c.env.ASSETS.fetch(new URL("/", c.req.url));
+  const cid = c.req.param("slug").split("-").pop() ?? "";
+  if (!validCid(cid)) return page;
+  let stored: Stored;
+  try {
+    stored = await load(c.env.DB, cid);
+  } catch {
+    return page;
+  }
+  const { place, analysis } = stored;
+  if (!place) return page;
+  const top = analysis?.dishes[0];
+  const title = top ? `At ${place.name}, get the ${lowerFirst(top.name)}` : `What to order at ${place.name}`;
+  const description = top
+    ? `Praised in ${top.fans} of ${analysis!.reviewsRead} reviews read. The full ranking, photos and what to skip, on Order Envy.`
+    : "The dish to get, why, and how many people back it. On Order Envy.";
+  const image = top?.photos[0]?.url ?? new URL("/static/og.png", c.req.url).href;
+  const set = (value: string) => ({ element: (e: Element) => void e.setAttribute("content", value) });
+  return new HTMLRewriter()
+    .on("title", { element: (e) => void e.setInnerContent(`${title} · Order Envy`) })
+    .on('meta[name="description"]', set(description))
+    .on('meta[property="og:title"]', set(title))
+    .on('meta[property="og:description"]', set(description))
+    .on('meta[property="og:image"]', set(image))
+    .on('meta[property="og:url"]', set(c.req.url))
+    .transform(page);
+});
+
+app.notFound((c) => c.json({ error: "not_found", message: "Nothing here." }, 404));
+
+export default app;

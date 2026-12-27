@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "sample": true,
+  "place": { "cid": "sample", "dataId": "", "name": "The Example Taqueria", "address": "12 Nowhere Lane", "type": "Mexican restaurant", "rating": 4.6, "reviews": 1840, "price": "$$", "thumbnail": null, "lat": null, "lng": null },
+  "reviewsRead": 108,
+  "newest": "2026-12-18T00:00:00Z",
+  "oldest": "2024-03-02T00:00:00Z",
+  "verdict": "clear",
+  "dishes": [
+    {
+      "name": "Birria tacos", "course": "main", "fans": 34, "raves": 21, "mixed": 2, "complaints": 1, "mentions": 37,
+      "google": { "keyword": "birria", "mentions": 412 }, "score": 29.4,
+      "why": "Crisp, cheese-crusted tortillas with slow-cooked beef, and a cup of rich consomme for dipping.",
+      "quotes": [
+        { "text": "The birria tacos are the reason there's a line out the door.", "author": "Maya R.", "rating": 5, "date": "2026-11-20T00:00:00Z", "link": null, "feel": "love" },
+        { "text": "Get the birria and dunk it in the consomme, you won't want anything else.", "author": "Devon K.", "rating": 5, "date": "2026-10-04T00:00:00Z", "link": null, "feel": "love" },
+        { "text": "Three birria tacos filled me up and I'm not a small eater.", "author": "Priya S.", "rating": 4, "date": "2026-08-11T00:00:00Z", "link": null, "feel": "like" }
+      ],
+      "photos": []
+    },
+    {
+      "name": "Carne asada fries", "course": "side", "fans": 17, "raves": 8, "mixed": 1, "complaints": 2, "mentions": 20, "google": { "keyword": "asada fries", "mentions": 96 }, "score": 12.1,
+      "why": "A huge tray of crisp fries under grilled steak, guacamole and crema. Enough for two.",
+      "quotes": [
+        { "text": "The carne asada fries could feed a family and they stay crisp to the bottom.", "author": "Tom B.", "rating": 5, "date": "2026-09-14T00:00:00Z", "link": null, "feel": "love" },
+        { "text": "Asada fries were great but bring a friend, it's a lot.", "author": "Lena W.", "rating": 4, "date": "2026-06-30T00:00:00Z", "link": null, "feel": "like" }
+      ],
+      "photos": []
+    },
+    {
+      "name": "Al pastor tacos", "course": "main", "fans": 14, "raves": 6, "mixed": 2, "complaints": 0, "mentions": 16, "google": null, "score": 10.6,
+      "why": "Pork shaved off the spit with charred edges and a slice of pineapple.",
+      "quotes": [
+        { "text": "Al pastor comes straight off the trompo, charred and juicy.", "author": "Sam O.", "rating": 5, "date": "2026-12-01T00:00:00Z", "link": null, "feel": "love" }
+      ],
+      "photos": []
+    },
+    {
+      "name": "Elote", "course": "starter", "fans": 9, "raves": 3, "mixed": 0, "complaints": 0, "mentions": 9, "google": null, "score": 6.2,
+      "why": "Grilled corn with cotija, lime and chili. A cheap, easy add-on.",
+      "quotes": [
+        { "text": "Don't skip the elote, it's smoky and limey and messy in the best way.", "author": "Hana T.", "rating": 5, "date": "2026-07-22T00:00:00Z", "link": null, "feel": "love" }
+      ],
+      "photos": []
+    },
+    {
+      "name": "Churros", "course": "dessert", "fans": 7, "raves": 3, "mixed": 1, "complaints": 0, "mentions": 8, "google": null, "score": 4.9,
+      "why": "Fried to order and served hot with a thick chocolate dip.",
+      "quotes": [
+        { "text": "Churros came out hot and the chocolate sauce was thick, not syrupy.", "author": "Iris M.", "rating": 5, "date": "2026-05-09T00:00:00Z", "link": null, "feel": "love" }
+      ],
+      "photos": []
+    }
+  ],
+  "skip": [
+    {
+      "name": "Fish tacos", "course": "main", "fans": 2, "raves": 0, "mixed": 1, "complaints": 5, "mentions": 8, "google": null, "score": -4.8, "why": null,
+      "quotes": [
+        { "text": "Fish tacos were mostly batter and the fish was hard to find.", "author": "Cole D.", "rating": 3, "date": "2026-10-19T00:00:00Z", "link": null, "feel": "bad" }
+      ],
+      "photos": []
+    }
+  ],
+  "tips": [
+    { "text": "Expect a 20 to 30 minute line on weekend evenings", "count": 11 },
+    { "text": "Cash only, with an ATM by the door", "count": 6 },
+    { "text": "Ask for the green salsa, it isn't on the table", "count": 4 }
+  ],
+  "forTwo": { "start": "Elote", "mains": ["Birria tacos", "Al pastor tacos"], "finish": "Churros" },
+  "photos": [],
+  "createdAt": "2026-12-26T00:00:00Z",
+  "model": "sample"
+}

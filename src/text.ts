@@ -7,6 +7,10 @@ export const words = (s: string) =>
   fold(s).replace(/&/g, " and ").replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
 
 const FILLER = new Set(["the", "a", "an", "their", "our", "my", "some", "of", "with", "and", "n"]);
+// "small fries", "half a dozen falafels" and "a side of rice" are the fries, the falafel and the rice.
+const SIZE = new Set(["small", "medium", "large", "half", "dozen", "side", "order", "piece", "pc", "portion", "serving"]);
+// Two words reviewers use for one thing.
+const SAME: Record<string, string> = { platter: "plate" };
 
 function singular(w: string): string {
   if (w.length > 4 && w.endsWith("ies")) return w.slice(0, -3) + "y";
@@ -19,7 +23,10 @@ function singular(w: string): string {
 export function dishKey(name: string): string {
   // "tonkotsu ramen with extra chashu" is still the tonkotsu ramen.
   const base = name.replace(/\s+(with|w\/)\s.*$/i, "");
-  return words(base).filter((w) => !FILLER.has(w)).map(singular).join(" ");
+  const kept = words(base).filter((w) => !FILLER.has(w)).map(singular).map((w) => SAME[w] ?? w);
+  const named = kept.filter((w) => !SIZE.has(w) && !/^\d+$/.test(w));
+  // "Side order" on its own is still something, just not much.
+  return (named.length ? named : kept).join(" ");
 }
 
 /** Tidy text from the source so quotes can be matched character for character later. */

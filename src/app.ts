@@ -291,7 +291,7 @@ app.get("/r/:slug", async (c) => {
   const top = analysis?.dishes[0];
   const title = top ? `At ${place.name}, get the ${lowerFirst(top.name)}` : `What to order at ${place.name}`;
   const description = top
-    ? `Praised in ${top.fans} of ${analysis!.reviewsRead} reviews read. The full ranking, photos and what to skip, on Chews Wisely.`
+    ? `Praised in ${top.fans + (top.general?.fans ?? 0)} of ${analysis!.reviewsRead} reviews read. The full ranking, photos and what to skip, on Chews Wisely.`
     : "The dish to get, why, and how many people back it. On Chews Wisely.";
   const image = top?.photos[0]?.url ?? new URL("/static/og.png", c.req.url).href;
   const set = (value: string) => ({ element: (e: Element) => void e.setAttribute("content", value) });

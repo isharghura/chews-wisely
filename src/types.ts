@@ -43,7 +43,7 @@ export type Course = "starter" | "main" | "side" | "dessert" | "drink" | "other"
 export type Tagged = { review: number; name: string; feel: Feel; quote: string; course: Course };
 
 /** Names that mean the same menu item. */
-export type Group = { name: string; keys: string[]; generic: boolean; course: Course | null };
+export type Group = { name: string; keys: string[]; course: Course | null };
 
 export type Quote = {
   text: string;
@@ -67,6 +67,11 @@ export type Dish = {
   complaints: number;
   /** Reviews that talk about it at all. */
   mentions: number;
+  /**
+   * Praise for the family this dish leads, from reviews that don't say which kind:
+   * "the shawarma is the best in town" beside the chicken shawarma plate.
+   */
+  general?: { name: string; fans: number } | null;
   google: Topic | null;
   score: number;
   /** One line written by the model from the quotes. */

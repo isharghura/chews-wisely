@@ -291,12 +291,12 @@ app.get("/r/:slug", async (c) => {
   const top = analysis?.dishes[0];
   const title = top ? `At ${place.name}, get the ${lowerFirst(top.name)}` : `What to order at ${place.name}`;
   const description = top
-    ? `Praised in ${top.fans} of ${analysis!.reviewsRead} reviews read. The full ranking, photos and what to skip, on Order Envy.`
-    : "The dish to get, why, and how many people back it. On Order Envy.";
+    ? `Praised in ${top.fans} of ${analysis!.reviewsRead} reviews read. The full ranking, photos and what to skip, on Chews Wisely.`
+    : "The dish to get, why, and how many people back it. On Chews Wisely.";
   const image = top?.photos[0]?.url ?? new URL("/static/og.png", c.req.url).href;
   const set = (value: string) => ({ element: (e: Element) => void e.setAttribute("content", value) });
   return new HTMLRewriter()
-    .on("title", { element: (e) => void e.setInnerContent(`${title} · Order Envy`) })
+    .on("title", { element: (e) => void e.setInnerContent(`${title} · Chews Wisely`) })
     .on('meta[name="description"]', set(description))
     .on('meta[property="og:title"]', set(title))
     .on('meta[property="og:description"]', set(description))

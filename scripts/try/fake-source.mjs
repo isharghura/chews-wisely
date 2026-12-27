@@ -15,11 +15,32 @@ const asSerp = (r) => ({
   user: { name: r.author }, link: `https://www.google.com/maps/reviews/${r.id}`,
 });
 
+// A dozen made-up places scattered around the point the map asks about, closer together when zoomed in.
+const NAMES = [
+  ["Practice Ramen House", "Ramen restaurant"], ["Test Kitchen Shawarma", "Shawarma restaurant"], ["Sample Street Diner", "Diner"],
+  ["Placeholder Pizza", "Pizza restaurant"], ["Dry Run Dumplings", "Dumpling restaurant"], ["Mock Taco Stand", "Mexican restaurant"],
+  ["Fixture Pho", "Vietnamese restaurant"], ["Dummy Dosa Corner", "South Indian restaurant"], ["Trial Burger Bar", "Hamburger restaurant"],
+  ["Rehearsal Bakery Cafe", "Cafe"], ["Stand-in Sushi", "Sushi restaurant"], ["Example Jerk Hut", "Jamaican restaurant"],
+];
+function nearby(lat, lng, zoom) {
+  const spread = 0.0045 * 2 ** (16 - zoom);
+  return NAMES.map(([title, type], i) => {
+    const turn = i * 2.4; // the golden angle, so they don't line up
+    const out = spread * Math.sqrt((i + 0.5) / NAMES.length);
+    const at = { latitude: lat + out * Math.cos(turn), longitude: lng + (out * Math.sin(turn)) / Math.cos((lat * Math.PI) / 180) };
+    // The id comes from the rounded position, so asking about the same spot twice gives the same places.
+    const id = i === 0 ? fx.place.dataId : `0x0:0x${(Math.abs(Math.round(at.latitude * 1e4) * 7919 + Math.round(at.longitude * 1e4) * 104729 + i) >>> 0).toString(16).padStart(8, "0")}`;
+    return { title, type, data_id: id, address: `${10 + i * 7} Test St`, rating: 3.9 + (i % 9) / 10, reviews: 120 + i * 173, gps_coordinates: at, open_state: i === 5 ? "Temporarily closed" : "Open" };
+  });
+}
+
 createServer((req, res) => {
   const q = new URL(req.url, "http://x").searchParams;
   let body = { error: "Unknown engine." };
   if (q.get("engine") === "google_maps") {
-    body = /nothing/i.test(q.get("q") ?? "") ? { error: "Google hasn't returned any results for this query." } : { local_results: [place] };
+    const around = /^@(-?[\d.]+),(-?[\d.]+),(\d+)z$/.exec(q.get("ll") ?? "");
+    if (q.get("q") === "restaurants" && around) body = { local_results: nearby(Number(around[1]), Number(around[2]), Number(around[3])) };
+    else body = /nothing/i.test(q.get("q") ?? "") ? { error: "Google hasn't returned any results for this query." } : { local_results: [place] };
   } else if (q.get("engine") === "google_maps_reviews") {
     // Two pages for "most relevant", one for "newest", like the real thing.
     const newest = q.get("sort_by") === "newestFirst";

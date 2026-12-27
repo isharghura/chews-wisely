@@ -1,43 +1,26 @@
-<p align="center">
-  <img src="public/static/logo.svg" width="96" alt="">
-</p>
+# Chews Wisely
 
-<h1 align="center">Chews Wisely</h1>
+<img src="public/static/logo.svg" width="72" alt="" align="right">
 
-<p align="center">
-  Know what to get before you sit down.<br>
-  <a href="https://chewswisely.pages.dev"><b>chewswisely.pages.dev</b></a>
-</p>
+I can never decide what to order. Every time I sit down at a restaurant I end up scrolling through Google reviews and photos trying to work out what's actually good there, and it takes forever. So I made this to do the scrolling for me.
 
-Type a restaurant. Chews Wisely reads about a hundred of its Google reviews and tells you **the dish to get**, why, and how many reviewers back it. Then the rest of the menu in order, what to skip, tips for the visit and an order for two. The quotes and photos are the reviewers' own.
+You type in a restaurant. It reads about 100 of the place's Google reviews and tells you which dish people keep bringing up, how many of them, and what they said about it. Under that you get the other dishes in order, the ones people complain about, and any practical stuff reviewers mention, like "cash only" or "there's always a line on weekends".
 
-It exists because the first thing many of us do at a restaurant is scroll through reviews and photos trying to work out what's good. This does the scrolling.
+Try it here: https://chewswisely.pages.dev
 
-Free, open source, no accounts, no ads.
-
-## What you get
-
-- **The dish**: its name, a photo, "34 of 108 reviews read praise it", a one-line why, and real quotes.
-- **A verdict**: clear winner, close call, or a soft pick when few reviews name dishes.
-- **The rest, ranked**, each with its count, a quote and photos.
-- **Skip**: dishes people warn against, with the complaint.
-- **Know before you go**: waits, cash only, what to ask for.
-- **Order for two**: a short suggested order.
-- **A share link** for each restaurant that names the dish in its preview.
+It's free and there's no sign-up. I'm not selling anything, I just wanted it to exist.
 
 ## How it works
 
-1. **Search** finds the place on Google Maps, through [SerpApi](https://serpapi.com).
-2. **Read** pulls about 100 of its reviews: Google's "most relevant" ones and the newest.
-3. A model on [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/) notes which menu items each review talks about and how the reviewer felt. That is all it decides.
-4. **Plain code does the counting and ranking** (`src/rank.ts`). A quote is only shown if it really appears in the review, and photos are the ones reviewers attached.
-5. The answer is saved for 30 days, so a place is read once and then opens instantly for everyone.
+It finds the restaurant on Google Maps and pulls about 100 reviews, a mix of the ones Google ranks as most relevant and the newest ones. Both come through [SerpApi](https://serpapi.com), because Google's own API only hands out 5 reviews per place.
 
-The counts are a sample of a place's reviews, not all of them, and the page says so.
+A small AI model on Cloudflare then goes through each review and writes down which dishes it mentions and whether the person liked them. That's the only thing the model does. The counting and ranking is ordinary code in `src/rank.ts` and `src/family.ts`, so the numbers are real counts, and every quote on the page is checked against the review it came from before it's shown. The photos are the ones reviewers posted.
 
-## Run your own
+Once a place has been read it's saved for 30 days, so the next person gets it instantly.
 
-You need Node 24, a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and a free [SerpApi](https://serpapi.com) key (250 requests a month).
+## Running your own
+
+The public site runs entirely on free tiers, which means it can only read so many new restaurants a month (about 80). If it's run out, or you'd just like your own, it takes about ten minutes. You need Node 24, a free Cloudflare account and a free SerpApi key.
 
 ```
 git clone https://github.com/isharghura/chews-wisely
@@ -47,45 +30,39 @@ npm run db:migrate:local
 npm run dev
 ```
 
-Without a key the site shows the built-in example. To switch search on locally, put your key in a file named `.dev.vars`:
+That gets you the site locally with a made-up example restaurant. To search real places, make a file called `.dev.vars` with your key in it:
 
 ```
 SERPAPI_KEY=your-key
 ```
 
-To put it online:
+And to put it online:
 
 ```
-npx wrangler d1 create chewswisely          # then copy the id it prints into wrangler.jsonc
+npx wrangler d1 create chewswisely
+```
+
+Copy the id that prints into `wrangler.jsonc`, then:
+
+```
 npm run db:migrate:remote
 npx wrangler pages project create my-chews --production-branch main
 npx wrangler pages deploy --project-name my-chews
 npx wrangler pages secret put SERPAPI_KEY --project-name my-chews
 ```
 
-`npm test` runs the tests and `npm run typecheck` checks types.
+If you're changing how the reading or ranking works, you don't have to burn real requests. Run `node scripts/try/fake-source.mjs` and add `SOURCE_URL=http://127.0.0.1:8793/search.json` to `.dev.vars`, and it'll use the practice reviews in `fixtures/` (I wrote those, they're not real reviews).
 
-To work on the reading and ranking without spending real requests, run the stand-in source (`node scripts/try/fake-source.mjs`) and add `SOURCE_URL=http://127.0.0.1:8793/search.json` to `.dev.vars`. It serves the practice reviews in `fixtures/`, which are made up.
+`npm test` runs the tests.
 
-## Limits and cost
+## A few honest caveats
 
-It costs nothing to run. The free SerpApi plan allows 250 requests a month and a restaurant takes 2 or 3, so by default the site stops reading new places at 240 requests a month (`SERP_MONTHLY_CAP`) and one visitor can have 6 new places read a day. Places already read always open. The public site shares one small allowance between everyone, which is the best reason to run your own.
+The counts are from a sample of about 100 reviews, not every review a place has. The page says so.
 
-## Good to know
+The AI sometimes misreads a review or calls the same dish two different things. That's why the quotes are always shown next to the numbers, so you can judge for yourself.
 
-- SerpApi reads Google Maps on your behalf. That is a gray area under Google's terms: fine for a personal tool, a risk for anything big.
-- The dish names and counts come from a language model's reading of reviews. It is usually right and sometimes not, so the page always shows the quotes it counted.
-
-## Layout
-
-- `src/serp.ts` the review source, turned into our own shapes
-- `src/tag.ts` the prompts, and checks on what the model returns
-- `src/rank.ts` counting, ranking, verdict, order for two
-- `src/analyze.ts` one restaurant start to finish
-- `src/app.ts` the API and share previews
-- `public/` the page (plain HTML, CSS and JS, no build step)
-- `scripts/try/` local-only tools for trying prompts and models
+SerpApi works by reading Google Maps the way a browser would. Google's terms don't love that. It's fine for a small free tool like this, but I wouldn't build a business on it.
 
 ## License
 
-[MIT](LICENSE)
+MIT. Do what you like with it.

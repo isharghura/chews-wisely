@@ -13,6 +13,10 @@ export type Place = {
   thumbnail: string | null;
   lat: number | null;
   lng: number | null;
+  /** "Open · Closes 10 PM", as Google words it at the time of the search. */
+  open?: string | null;
+  /** Google's "About" labels by group, such as offerings: ["Vegan options"] or pets: ["Dogs allowed"]. */
+  about?: Record<string, string[]>;
 };
 
 export type Review = {
@@ -25,6 +29,8 @@ export type Review = {
   link: string | null;
   images: string[];
   likes: number;
+  /** The reviewer's answers to Google's own questions: food, service and atmosphere scores and the like. */
+  details?: Record<string, string | number>;
 };
 
 /** A keyword Google itself shows on the reviews tab, counted across every review. */

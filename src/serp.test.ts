@@ -48,3 +48,15 @@ test("review pages: words, photos, topics and the next page", () => {
   assert.equal(page.next, "tok");
   assert.equal(parseReviewPage({}).next, null);
 });
+
+test("keeps the reviewer's own answers and the place's About labels", async () => {
+  const { detailsOf, aboutOf } = await import("./serp.ts");
+  assert.deepEqual(detailsOf({ food: 5, service: 4, recommended_dishes: " Chicken Plate,  Garlic Potatoes ", nested: { a: 1 }, empty: "" }), {
+    food: 5, service: 4, recommended_dishes: "Chicken Plate, Garlic Potatoes",
+  });
+  assert.deepEqual(detailsOf(null), {});
+  assert.deepEqual(
+    aboutOf({ extensions: [{ offerings: ["Vegan options", "Halal food"] }, { pets: ["Dogs allowed outside"] }], service_options: { dine_in: true, delivery: false, outdoor_seating: true } }),
+    { offerings: ["Vegan options", "Halal food"], pets: ["Dogs allowed outside"], service_options: ["dine in", "outdoor seating"] },
+  );
+});

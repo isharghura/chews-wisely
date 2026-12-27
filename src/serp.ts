@@ -56,6 +56,25 @@ export function cidOf(dataId: string): string | null {
   return m ? m[1].toLowerCase() : null;
 }
 
+/** Google's "About" tab: a list of one-group objects, plus the service options, as group -> labels. */
+export function aboutOf(r: Json): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  const add = (group: string, labels: unknown) => {
+    if (!Array.isArray(labels)) return;
+    const clean = labels.filter((l): l is string => typeof l === "string" && l.length > 0 && l.length <= 60).slice(0, 12);
+    if (clean.length && Object.keys(out).length < 16) out[group.slice(0, 40)] = [...(out[group] ?? []), ...clean];
+  };
+  for (const list of [r.extensions, r.unsupported_extensions]) {
+    for (const group of Array.isArray(list) ? list : []) {
+      if (group && typeof group === "object") for (const [k, v] of Object.entries(group)) add(k, v);
+    }
+  }
+  if (r.service_options && typeof r.service_options === "object") {
+    add("service_options", Object.entries(r.service_options).filter(([, v]) => v === true).map(([k]) => k.replace(/_/g, " ")));
+  }
+  return out;
+}
+
 function place(r: Json): Place | null {
   const dataId = typeof r.data_id === "string" ? r.data_id : "";
   const cid = cidOf(dataId);
@@ -73,6 +92,8 @@ function place(r: Json): Place | null {
     thumbnail: typeof r.thumbnail === "string" ? r.thumbnail : null,
     lat: num(r.gps_coordinates?.latitude),
     lng: num(r.gps_coordinates?.longitude),
+    open: typeof r.open_state === "string" ? r.open_state : null,
+    about: aboutOf(r),
   };
 }
 
@@ -104,6 +125,18 @@ export async function searchPlaces(
 
 // ---------- Reviews
 
+/** What the reviewer answered when Google asked about the visit. Kept as given: short text and numbers only. */
+export function detailsOf(raw: unknown): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (Object.keys(out).length >= 24) break;
+    if (typeof v === "number" && Number.isFinite(v)) out[k.slice(0, 40)] = v;
+    else if (typeof v === "string" && v.trim() && v.length <= 300) out[k.slice(0, 40)] = clean(v);
+  }
+  return out;
+}
+
 export type ReviewPage = { reviews: Review[]; topics: Topic[]; next: string | null };
 
 export function parseReviewPage(json: Json): ReviewPage {
@@ -120,6 +153,7 @@ export function parseReviewPage(json: Json): ReviewPage {
       link: typeof r.link === "string" ? r.link : null,
       images: Array.isArray(r.images) ? r.images.filter((u: unknown): u is string => typeof u === "string") : [],
       likes: typeof r.likes === "number" ? r.likes : 0,
+      details: detailsOf(r.details),
     });
   }
   const topics: Topic[] = [];

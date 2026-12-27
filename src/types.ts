@@ -74,7 +74,8 @@ export type Verdict = "clear" | "close" | "thin";
 export type ForTwo = { start: string | null; mains: string[]; finish: string | null };
 
 export type Analysis = {
-  version: 1;
+  /** Which way of counting produced this. See VERSION in analyze.ts. */
+  version: number;
   place: Place;
   reviewsRead: number;
   newest: string | null;

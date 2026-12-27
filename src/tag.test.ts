@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { rankReviews } from "./analyze.ts";
-import { asObject, grounded, parseTagged, plain, type Ask } from "./tag.ts";
+import { rankReviews, TAGS_VERSION, type Tags } from "./analyze.ts";
+import { asObject, grounded, OutForToday, parseTagged, plain, tagReviews, type Ask } from "./tag.ts";
 import type { Place, Review } from "./types.ts";
 
 const place: Place = { cid: "abc123", dataId: "0x1:0xabc123", name: "Test Taqueria", address: "1 Main St", type: "Mexican restaurant", rating: 4.6, reviews: 900, price: null, thumbnail: null, lat: null, lng: null };
@@ -79,4 +79,51 @@ test("the whole read, with a stand-in for the model", async () => {
   assert.equal(a.verdict, "clear");
   assert.deepEqual(a.tips.map((t) => t.text), ["Bring cash", "Expect a line on weekends"]);
   assert.deepEqual(a.forTwo, { start: null, mains: ["Birria tacos"], finish: "Flan" });
+});
+
+const few: Review[] = ["The birria tacos were crisp.", "Birria tacos again, so good.", "The flan was silky."].map((text, i) => ({
+  id: `r${i}`, rating: 5, text, date: "2026-11-01T00:00:00Z", author: `P${i}`, link: null, images: [], likes: 0,
+}));
+
+test("when the model's daily allowance is gone, the read stops and says so", async () => {
+  let calls = 0;
+  const ask: Ask = async () => {
+    calls++;
+    throw new Error("AiError: you have used up your daily free allocation of 10,000 neurons (code 4006)");
+  };
+  await assert.rejects(() => tagReviews(ask, place, few), OutForToday);
+  assert.equal(calls, 1, "no retry: it can't work until tomorrow");
+  // Any other failure is still an ordinary one.
+  await assert.rejects(() => rankReviews(place, few, [], { ask: async () => { throw new Error("timeout"); }, model: "test" }), /couldn't be read/);
+});
+
+test("with tags kept from an earlier read, counting again needs no model", async () => {
+  const tags: Tags = {
+    v: TAGS_VERSION,
+    tagged: [
+      { review: 0, name: "birria tacos", feel: "love", quote: "The birria tacos were crisp", course: "main" },
+      { review: 1, name: "birria tacos", feel: "love", quote: "Birria tacos again, so good", course: "main" },
+      { review: 2, name: "flan", feel: "love", quote: "The flan was silky", course: "dessert" },
+    ],
+    tips: [], tipList: [{ text: "Bring cash", count: 2 }], read: 3,
+  };
+  let calls = 0;
+  let kept = 0;
+  const ask: Ask = async () => (calls++, { why: [] });
+  const a = await rankReviews(place, few, [], { ask, model: "test", tags, onTags: () => void kept++, whys: { "birria taco": "Crisp shells.", flan: "Silky." } });
+  assert.equal(calls, 0);
+  assert.equal(kept, 0, "nothing new to keep");
+  assert.deepEqual(a.dishes.map((d) => [d.name, d.fans, d.why]), [["Birria tacos", 2, "Crisp shells."], ["Flan", 1, "Silky."]]);
+  assert.deepEqual(a.tips, [{ text: "Bring cash", count: 2 }]);
+
+  // A first read hands its tags over to be kept, grouped tips included.
+  let got: Tags | null = null;
+  const first: Ask = async (system) =>
+    system.startsWith("You read")
+      ? { reviews: tags.tagged.map((t) => ({ i: t.review, items: [{ name: t.name, feel: t.feel, quote: t.quote, course: t.course }] })) }
+      : { why: [], tips: [] };
+  await rankReviews(place, few, [], { ask: first, model: "test", onTags: (t) => void (got = t) });
+  assert.equal(got!.read, 3);
+  assert.deepEqual(got!.tipList, []);
+  assert.equal(got!.tagged.length, 3);
 });

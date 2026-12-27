@@ -606,6 +606,14 @@ function waiting() {
   };
 }
 
+/** The model that reads reviews has a free daily allowance. It comes back at midnight UTC, shown in the visitor's own time. */
+function outForToday(place) {
+  const back = new Date();
+  back.setUTCHours(24, 0, 0, 0);
+  const at = back.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  message(place, "That's all for today.", `The free AI that reads the reviews has hit its daily limit. It resets at ${at}. Places that are already read still open.`);
+}
+
 async function read(place, alreadyRunning, me) {
   document.title = `${place.name} · Chews Wisely`;
   const w = waiting();
@@ -638,6 +646,7 @@ async function read(place, alreadyRunning, me) {
   if (!res.ok || !res.body || !(res.headers.get("Content-Type") ?? "").includes("ndjson")) {
     const data = await res.json().catch(() => ({}));
     if (data.done && data.analysis) return showAnalysis(data.analysis);
+    if (data.error === "out") return outForToday(place);
     return message(place, res.status === 429 ? "Hold on." : "That didn't work.", data.message ?? "Something went wrong.");
   }
 
@@ -656,7 +665,7 @@ async function read(place, alreadyRunning, me) {
         const msg = JSON.parse(line);
         if (me !== view) return;
         if (msg.done) return showAnalysis(msg.analysis);
-        if (msg.error) return failed(msg.message);
+        if (msg.error) return msg.error === "out" ? outForToday(place) : failed(msg.message);
         w.set(msg);
       }
     }

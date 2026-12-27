@@ -22,7 +22,7 @@ The map is [MapLibre](https://maplibre.org) with [OpenFreeMap](https://openfreem
 
 ## Running your own
 
-The public site runs entirely on free tiers, which means it can only read so many new restaurants a month (about 80). If it's run out, or you'd just like your own, it takes about ten minutes. You need Node 24, a free Cloudflare account and a free SerpApi key.
+The public site runs entirely on free tiers, which means it can only read so many new restaurants: about 80 a month (SerpApi's free plan) and roughly a dozen a day (Cloudflare's free AI allowance, which resets at midnight UTC). If it's run out, or you'd just like your own, it takes about ten minutes. You need Node 24, a free Cloudflare account and a free SerpApi key.
 
 ```
 git clone https://github.com/isharghura/chews-wisely

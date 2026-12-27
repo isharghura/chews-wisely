@@ -26,10 +26,12 @@ export const walkMinutes = (m: number) => Math.max(1, Math.round((m * DETOUR) / 
  * The rings the map offers: minutes on foot, the straight-line reach that works out to,
  * and how far in to zoom when asking Google what is there.
  */
+// The zooms come from trying it: at 17, Google's twenty results for downtown Ottawa reached
+// about 450 m north and south and 750 m east and west, which is the ten minute ring.
 export const RINGS = [
-  { minutes: 5, metres: 300, zoom: 17 },
-  { minutes: 10, metres: 600, zoom: 16 },
-  { minutes: 20, metres: 1200, zoom: 15 },
+  { minutes: 5, metres: 300, zoom: 18 },
+  { minutes: 10, metres: 600, zoom: 17 },
+  { minutes: 20, metres: 1200, zoom: 16 },
 ] as const;
 export type Ring = (typeof RINGS)[number];
 

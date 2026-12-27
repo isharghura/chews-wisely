@@ -1,8 +1,9 @@
-import { rankReviews } from "../../src/analyze.ts";
+import { rankReviews, type Tags } from "../../src/analyze.ts";
 import type { Ask } from "../../src/tag.ts";
 import type { Place, Review, Topic } from "../../src/types.ts";
 
-type Body = { place: Place; reviews: Review[]; topics?: Topic[]; model?: string };
+// `tags` from an earlier run can be sent back in, to count again without using the model.
+type Body = { place: Place; reviews: Review[]; topics?: Topic[]; model?: string; tags?: Tags };
 
 export default {
   async fetch(req: Request, env: { AI: Ai }): Promise<Response> {
@@ -17,7 +18,7 @@ export default {
         return Response.json({ ms: Date.now() - t, error: String(e) });
       }
     }
-    const { place, reviews, topics = [], model = "@cf/mistralai/mistral-small-3.1-24b-instruct" } = (await req.json()) as Body;
+    const { place, reviews, topics = [], model = "@cf/mistralai/mistral-small-3.1-24b-instruct", tags = null } = (await req.json()) as Body;
     const calls: { ms: number; chars: number; out: number; ok: boolean; raw?: string; usage?: unknown }[] = [];
     const ask: Ask = async (system, user, schema, maxTokens, attempt = 0) => {
       const t = Date.now();
@@ -39,7 +40,8 @@ export default {
       }
     };
     const started = Date.now();
-    const analysis = await rankReviews(place, reviews, topics, { ask, model });
-    return Response.json({ ms: Date.now() - started, calls, analysis });
+    let learned: Tags | null = null;
+    const analysis = await rankReviews(place, reviews, topics, { ask, model, tags, onTags: (t) => void (learned = t) });
+    return Response.json({ ms: Date.now() - started, calls, analysis, tags: learned ?? tags });
   },
 };

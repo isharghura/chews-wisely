@@ -12,6 +12,17 @@ import type { Course, Dish, Feel, Place, Review, Tagged } from "./types.ts";
  */
 export type Ask = (system: string, user: string, schema: object, maxTokens: number, attempt?: number) => Promise<unknown>;
 
+/**
+ * The model runs on a free daily allowance. When it is gone every call fails at once,
+ * and nothing will work until it resets at midnight UTC.
+ */
+export class OutForToday extends Error {
+  constructor() {
+    super("Today's free reading is used up. It starts again at midnight UTC. Places already read still open.");
+  }
+}
+export const outForToday = (e: unknown) => /daily free allocation|\b4006\b/i.test(e instanceof Error ? e.message : String(e));
+
 const FEELS: Feel[] = ["love", "like", "mixed", "bad"];
 const COURSES: Course[] = ["starter", "main", "side", "dessert", "drink", "other"];
 
@@ -148,9 +159,10 @@ export async function tagReviews(
   let next = 0;
   let done = 0;
   let read = 0;
+  let out = false;
 
   async function worker(): Promise<void> {
-    for (let b = next++; b < batches.length; b = next++) {
+    for (let b = next++; b < batches.length && !out; b = next++) {
       const { offset, slice } = batches[b];
       const prompt = tagPrompt(place, slice, offset);
       // Enough room for a full answer, and not much more: now and then the model gets stuck
@@ -161,8 +173,10 @@ export async function tagReviews(
         try {
           const raw = await ask(TAG_SYSTEM, prompt, TAG_SCHEMA, room, attempt);
           if (asObject(raw)) result = parseTagged(raw, offset, slice.length, slice);
-        } catch {
-          // fall through to the retry
+        } catch (e) {
+          // Out for the day: a retry can't help, and neither can the other batches.
+          if (outForToday(e)) out = true;
+          if (out) break;
         }
       }
       if (result) {
@@ -173,6 +187,8 @@ export async function tagReviews(
     }
   }
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, batches.length) }, worker));
+  // Half a read would be saved as if it were the whole thing. Better to stop and say so.
+  if (out) throw new OutForToday();
   return { tagged: results.flatMap((r) => r.tagged), tips: results.flatMap((r) => r.tips), read };
 }
 
@@ -193,7 +209,8 @@ const TIPS_SCHEMA = {
   required: ["tips"],
 };
 
-export async function groupTips(ask: Ask, place: Place, tips: { review: number; text: string }[]): Promise<{ text: string; count: number }[]> {
+/** The five most useful tips, or null if the model couldn't be asked (so the caller knows to try again another time). */
+export async function groupTips(ask: Ask, place: Place, tips: { review: number; text: string }[]): Promise<{ text: string; count: number }[] | null> {
   if (!tips.length) return [];
   const list = tips.slice(0, 60);
   const prompt = `${about(place)}
@@ -207,7 +224,7 @@ ${list.map((t, i) => `${i + 1}. ${t.text}`).join("\n")}`;
   try {
     raw = await ask("You summarise visitor tips for a restaurant." + COMPACT, prompt, TIPS_SCHEMA, 800);
   } catch {
-    return [];
+    return null;
   }
   const out: { text: string; count: number }[] = [];
   for (const t of Array.isArray(asObject(raw)?.tips) ? asObject(raw)!.tips : []) {
@@ -239,7 +256,8 @@ export function plain(s: string): string {
 }
 
 export async function writeWhy(ask: Ask, place: Place, dishes: Dish[]): Promise<void> {
-  const top = dishes.slice(0, 6).filter((d) => d.quotes.length);
+  // A dish that already has its line (kept from an earlier count) doesn't need another.
+  const top = dishes.slice(0, 6).filter((d) => d.quotes.length && !d.why);
   if (!top.length) return;
   const prompt = `${about(place)}
 

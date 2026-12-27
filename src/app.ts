@@ -1,10 +1,10 @@
 import { Hono, type Context } from "hono";
-import { analyze, VERSION, type Fetched, type Progress } from "./analyze.ts";
+import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./analyze.ts";
 import { now, type Bindings } from "./env.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
-import type { Ask } from "./tag.ts";
-import { clean, fold, slug } from "./text.ts";
+import { OutForToday, type Ask } from "./tag.ts";
+import { clean, dishKey, fold, slug } from "./text.ts";
 import type { Analysis, Place } from "./types.ts";
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -238,6 +238,8 @@ type Stored = {
   stale: boolean;
   /** We still hold reviews fresh enough to count again without asking the source. */
   kept: boolean;
+  /** The last count, when it was done the old way. Its "why" lines are still good. */
+  previous: Analysis | null;
 };
 
 async function load(db: D1Database, cid: string): Promise<Stored> {
@@ -251,8 +253,12 @@ async function load(db: D1Database, cid: string): Promise<Stored> {
   const stale = !!analysis && Date.now() - Date.parse(a.results[0].created_at!) > FRESH;
   const kept = !!r.results[0] && Date.now() - Date.parse(r.results[0].fetched_at!) < FRESH;
   // Counted the old way, and the reviews are still here: count again, it costs nothing.
-  if (analysis && analysis.version !== VERSION && kept) analysis = null;
-  return { place, analysis, stale, kept };
+  let previous: Analysis | null = null;
+  if (analysis && analysis.version !== VERSION && kept) {
+    previous = analysis;
+    analysis = null;
+  }
+  return { place, analysis, stale, kept, previous };
 }
 
 async function keptReviews(db: D1Database, cid: string): Promise<Fetched | null> {
@@ -297,12 +303,17 @@ app.post("/api/place/:cid/read", async (c) => {
   const cid = c.req.param("cid");
   if (!validCid(cid)) return fail(c, 404, "unknown_place", "Can't find that place.");
   const env = c.env;
-  const { place, analysis, stale, kept } = await load(env.DB, cid);
+  const { place, analysis, stale, kept, previous } = await load(env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
   if (analysis && !stale) return c.json({ done: true, analysis });
 
   // Reviews we already hold can be counted again for free. Only a fresh fetch is rationed.
   const saved = kept && !stale ? await keptReviews(env.DB, cid) : null;
+  // The model's daily allowance is gone: don't spend requests on reviews nobody can read today.
+  // A place whose tags we kept doesn't need the model, so it can still be counted.
+  if (saved?.tags?.v !== TAGS_VERSION && (await used(env.DB, `ai:${today()}`, "out"))) {
+    return fail(c, 429, "out", new OutForToday().message);
+  }
   const who = await visitor(c);
   if (!saved) {
     if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
@@ -332,9 +343,15 @@ app.post("/api/place/:cid/read", async (c) => {
   let spent = 0;
   const job = (async () => {
     try {
-      const keep = (f: Fetched) =>
-        env.DB.prepare("INSERT OR REPLACE INTO reviews (cid, json, fetched_at) VALUES (?, ?, ?)").bind(cid, JSON.stringify(f), now()).run().then(() => {});
-      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep }, (p: Progress) => send(p));
+      // Adding tags to reviews we already hold must not make them look newly fetched.
+      const keep = (f: Fetched, fresh: boolean) =>
+        (fresh
+          ? env.DB.prepare("INSERT OR REPLACE INTO reviews (cid, json, fetched_at) VALUES (?, ?, ?)").bind(cid, JSON.stringify(f), now())
+          : env.DB.prepare("UPDATE reviews SET json = ? WHERE cid = ?").bind(JSON.stringify(f), cid)
+        ).run().then(() => {});
+      const whys: Record<string, string> = {};
+      if (saved) for (const d of previous?.dishes ?? []) if (d.why) whys[dishKey(d.name)] = d.why;
+      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep, whys }, (p: Progress) => send(p));
       await env.DB.batch([
         env.DB.prepare("INSERT OR REPLACE INTO analyses (cid, json, top_dish, created_at) VALUES (?, ?, ?, ?)").bind(
           cid, JSON.stringify(result), result.dishes[0]?.name ?? null, result.createdAt,
@@ -345,6 +362,12 @@ app.post("/api/place/:cid/read", async (c) => {
       send({ done: true, analysis: result });
     } catch (e) {
       console.error("read", cid, e);
+      if (e instanceof OutForToday) {
+        // Remember it for the rest of the day, so the next visitor is told before anything is spent.
+        await env.DB.prepare("INSERT OR IGNORE INTO usage (bucket, who, n) VALUES (?, 'out', 1)").bind(`ai:${today()}`).run().catch(() => {});
+        send({ error: "out", message: e.message });
+        return;
+      }
       const message =
         e instanceof SourceError && e.code === "quota" ? e.message
         : e instanceof SourceError ? "Couldn't reach Google Maps reviews just now. Try again in a minute."

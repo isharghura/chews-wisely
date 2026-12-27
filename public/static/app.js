@@ -1,4 +1,4 @@
-// Order Envy: the whole page. Two views (search, and one restaurant), no framework.
+// Chews Wisely: the whole page. Two views (search, and one restaurant), no framework.
 
 const app = document.getElementById("app");
 
@@ -81,9 +81,9 @@ const store = {
 
 function remember(place, topDish) {
   const slug = place.slug ?? slugOf(place);
-  const mine = store.get("oe:recent", []).filter((p) => p.cid !== place.cid);
+  const mine = store.get("cw:recent", []).filter((p) => p.cid !== place.cid);
   mine.unshift({ cid: place.cid, slug, name: place.name, address: place.address, thumbnail: place.thumbnail, topDish: topDish ?? null });
-  store.set("oe:recent", mine.slice(0, 6));
+  store.set("cw:recent", mine.slice(0, 6));
 }
 
 const slugOf = (place) =>
@@ -121,16 +121,16 @@ document.addEventListener("click", (e) => {
 });
 
 const brand = () =>
-  h("a", { class: "brand", href: "/", "data-link": true, "aria-label": "Order Envy, home" },
+  h("a", { class: "brand", href: "/", "data-link": true, "aria-label": "Chews Wisely, home" },
     h("img", { src: "/static/logo.svg", alt: "", width: 30, height: 30 }),
-    h("span", null, "Order ", h("em", null, "Envy")),
+    h("span", null, "Chews ", h("em", null, "Wisely")),
   );
 
 // ---------- Home and search
 
 const placeRow = (p) =>
   h("li", null,
-    h("a", { href: `/r/${p.slug}`, "data-link": true, onclick: () => sessionStorage.setItem(`oe:place:${p.cid}`, JSON.stringify(p)) },
+    h("a", { href: `/r/${p.slug}`, "data-link": true, onclick: () => sessionStorage.setItem(`cw:place:${p.cid}`, JSON.stringify(p)) },
       p.thumbnail ? img(p.thumbnail, 160) : h("div", { class: "thumb" }),
       h("div", { class: "txt" },
         h("div", { class: "name" }, p.name),
@@ -149,7 +149,7 @@ function placeList(places) {
 
 async function showHome(q) {
   const me = view;
-  document.title = "Order Envy: know what to get before you sit down";
+  document.title = "Chews Wisely: know what to get before you sit down";
   const input = h("input", {
     type: "search", name: "q", value: q, placeholder: "Restaurant name", "aria-label": "Restaurant name",
     autocomplete: "off", autocapitalize: "words", enterkeyhint: "search", spellcheck: "false", required: true, minlength: 2, maxlength: 80,
@@ -166,7 +166,7 @@ async function showHome(q) {
     h("header", { class: "top" }, brand()),
     h("div", { class: "hero" },
       h("h1", null, "Know what to get before you sit down."),
-      h("p", null, "Type a restaurant. Order Envy reads its Google reviews and tells you the dish people rave about, why, and how many of them say so."),
+      h("p", null, "Type a restaurant. Chews Wisely reads its Google reviews and tells you the dish people rave about, why, and how many of them say so."),
     ),
     form, under, results,
   );
@@ -178,7 +178,7 @@ async function showHome(q) {
   }
   if (matchMedia("(pointer: fine)").matches) input.focus();
 
-  const mine = store.get("oe:recent", []);
+  const mine = store.get("cw:recent", []);
   if (mine.length) results.append(h("section", null, h("h2", { class: "label" }, "You looked up"), placeList(mine)));
   const { ok, data } = await api("/api/recent");
   if (me !== view) return;
@@ -196,7 +196,7 @@ async function showHome(q) {
 }
 
 async function search(q, results, under, me) {
-  const spot = store.get("oe:spot", null);
+  const spot = store.get("cw:spot", null);
   const params = new URLSearchParams({ q });
   if (spot && Date.now() - spot.at < 6 * 3600_000) {
     params.set("lat", spot.lat);
@@ -227,7 +227,7 @@ function nearMe(q) {
   if (!navigator.geolocation) return toast("This browser can't share a location.");
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      store.set("oe:spot", { lat: pos.coords.latitude.toFixed(3), lng: pos.coords.longitude.toFixed(3), at: Date.now() });
+      store.set("cw:spot", { lat: pos.coords.latitude.toFixed(3), lng: pos.coords.longitude.toFixed(3), at: Date.now() });
       route();
     },
     () => toast("Couldn't get your location. Add the city instead."),
@@ -285,7 +285,7 @@ async function showPlace(slug) {
   const cid = slug.split("-").pop();
   let known = null;
   try {
-    known = JSON.parse(sessionStorage.getItem(`oe:place:${cid}`));
+    known = JSON.parse(sessionStorage.getItem(`cw:place:${cid}`));
   } catch {
     // no saved copy: the server will tell us
   }
@@ -329,7 +329,7 @@ function waiting() {
 }
 
 async function read(place, alreadyRunning, me) {
-  document.title = `${place.name} · Order Envy`;
+  document.title = `${place.name} · Chews Wisely`;
   const w = waiting();
   paint(topBar(place), placeHead(place), w.el);
   const failed = (text) =>
@@ -485,7 +485,7 @@ function forTwo(t) {
 function showAnalysis(a, canRefresh = false) {
   const place = a.place;
   const top = a.dishes[0];
-  document.title = top ? `At ${place.name}, get the ${lowerFirst(top.name)} · Order Envy` : `${place.name} · Order Envy`;
+  document.title = top ? `At ${place.name}, get the ${lowerFirst(top.name)} · Chews Wisely` : `${place.name} · Chews Wisely`;
   if (!a.sample) remember(place, top?.name);
 
   const refresh = canRefresh

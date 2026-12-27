@@ -1,13 +1,15 @@
 {
-  "name": "order-envy",
+  "name": "chews-wisely",
+  "description": "Know what to get before you sit down: the dish people rave about at any restaurant, from its Google reviews.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler pages dev",
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types src/*.test.ts",
-    "db:migrate:local": "wrangler d1 migrations apply orderenvy --local",
-    "db:migrate:remote": "wrangler d1 migrations apply orderenvy --remote"
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote"
   },
   "dependencies": {
     "hono": "^5.0.3"

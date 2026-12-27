@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildDishes, forTwo, verdict } from "./rank.ts";
+import { buildDishes, forTwo, specific, verdict } from "./rank.ts";
 import { dishKey, findQuote, sentenceCase, sized } from "./text.ts";
 import type { Group, Review, Tagged } from "./types.ts";
 
@@ -41,23 +41,32 @@ test("each review counts once per dish, however many spellings it uses", () => {
   assert.equal(dishes[1].name, "Flan");
 });
 
-test("groups from the model merge names, and broad categories step aside", () => {
-  const reviews = [0, 1, 2, 3, 4].map((i) => review(`Review ${i} about tacos and al pastor.`));
-  const tagged = [tag(0, "tacos"), tag(1, "tacos"), tag(2, "tacos"), tag(3, "al pastor taco"), tag(4, "pastor tacos")];
-  const groups: Group[] = [
-    { name: "Tacos", keys: ["taco"], generic: true, course: "main" },
-    { name: "Al pastor tacos", keys: [dishKey("al pastor taco"), dishKey("pastor tacos")], generic: false, course: "main" },
+test("praise for a whole family is kept beside its leading dish, and never counted twice", () => {
+  const reviews = [0, 1, 2, 3, 4, 5].map((i) => review(`Review ${i}: the tacos here, and the al pastor tacos.`));
+  const tagged = [
+    tag(0, "tacos"), tag(1, "tacos"), tag(2, "tacos", "bad"),
+    tag(3, "al pastor taco"), tag(4, "pastor tacos"),
+    // This reviewer praises both the tacos and the al pastor: one fan, not two.
+    tag(5, "al pastor tacos"), tag(5, "tacos"),
   ];
-  const { dishes } = buildDishes(reviews, tagged, groups, [], NOW);
+  const groups: Group[] = [{ name: "Al pastor tacos", keys: [dishKey("al pastor taco"), dishKey("pastor tacos")], course: "main" }];
+  const heads = [{ name: "tacos", keys: ["taco"], into: dishKey("al pastor taco") }];
+  const { dishes } = buildDishes(reviews, tagged, groups, [], NOW, heads);
   assert.deepEqual(dishes.map((d) => d.name), ["Al pastor tacos"]);
-  assert.equal(dishes[0].fans, 2);
+  assert.equal(dishes[0].fans, 3);
+  assert.deepEqual(dishes[0].general, { name: "tacos", fans: 2 });
 });
 
-test("with nothing but broad categories, the category is still an answer", () => {
-  const reviews = [review("Great pizza."), review("Best pizza around.")];
-  const groups: Group[] = [{ name: "Pizza", keys: ["pizza"], generic: true, course: "main" }];
-  const { dishes } = buildDishes(reviews, [tag(0, "pizza"), tag(1, "pizza")], groups, [], NOW);
-  assert.equal(dishes[0].name, "Pizza");
+test("names that say nothing are not dishes", () => {
+  for (const name of ["customer service", "vegetarian options", "drink", "platter", "food", "halal food"]) assert.equal(specific(name), false, name);
+  for (const name of ["seafood platter", "mixed plate", "garlic sauce", "hummus", "house special ramen"]) assert.equal(specific(name), true, name);
+});
+
+test("sizes and counts are not part of a dish's name", () => {
+  assert.equal(dishKey("small fries"), dishKey("fries"));
+  assert.equal(dishKey("Half a Dozen Falafels"), "falafel");
+  assert.equal(dishKey("chicken shawarma platter"), dishKey("Chicken Shawarma Plate"));
+  assert.equal(dishKey("a side of rice"), "rice");
 });
 
 test("a dish people warn against goes to the skip list, with the complaints as quotes", () => {

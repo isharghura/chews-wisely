@@ -411,7 +411,16 @@ function photoStrip(photos, name) {
   );
 }
 
-const praise = (d, read) => h("div", { class: "of" }, `of ${n(read)} reviews read praise it`, h("span", null, d.raves ? `${n(d.raves)} of them rave about it` : "", d.complaints ? `${d.raves ? ", " : ""}${plural(d.complaints, "complaint")}` : ""));
+/** Everyone behind a dish: those who name it, and those who praise its whole family ("the shawarma"). */
+const backers = (d) => d.fans + (d.general?.fans ?? 0);
+
+function praise(d, read) {
+  const rest = [d.raves ? `${n(d.raves)} of them rave about it` : "", d.complaints ? plural(d.complaints, "complaint") : ""].filter(Boolean).join(", ");
+  if (!d.general) return h("div", { class: "of" }, `of ${n(read)} reviews read praise it`, h("span", null, rest));
+  // Say exactly what the big number counts: praise for the family, and how many name this dish.
+  return h("div", { class: "of" }, `of ${n(read)} reviews read praise the ${d.general.name}`,
+    h("span", null, d.fans ? `${n(d.fans)} name this one${d.raves ? `, ${n(d.raves)} of them rave about it` : ""}` : "No one kind stands out by name"));
+}
 
 function googleLine(d) {
   if (!d.google) return null;
@@ -430,7 +439,7 @@ function pick(a) {
     h("h2", null, top.name),
     h("p", { class: "verdict" }, verdict),
     hero && h("button", { class: "shot", type: "button", "aria-label": `Photo from a review that mentions ${top.name}`, onclick: () => openViewer(top.photos, 0) }, img(hero.url, 1000, ".shot")),
-    h("div", { class: "count" }, h("div", { class: "n" }, n(top.fans)), praise(top, a.reviewsRead)),
+    h("div", { class: "count" }, h("div", { class: "n" }, n(backers(top))), praise(top, a.reviewsRead)),
     googleLine(top),
     top.why && h("p", { class: "why" }, top.why),
     quoteList(top.quotes, 3),
@@ -449,6 +458,7 @@ function rankRow(d, i, a) {
       more.append(
         d.why ? h("p", { class: "why" }, d.why) : "",
         quoteList(d.quotes, 4),
+        d.general ? h("p", { class: "google" }, `${n(d.general.fans)} more ${d.general.fans === 1 ? "review praises" : "reviews praise"} the ${d.general.name} without saying which kind.`) : "",
         googleLine(d) ?? "",
         d.complaints ? h("p", { class: "google" }, `${plural(d.complaints, "review")} didn't like it.`) : "",
         photoStrip(d.photos, d.name) ?? "",

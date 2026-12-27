@@ -1,10 +1,10 @@
 // The model's part of the job: say which menu items each review talks about and how the
-// reviewer felt, group names that mean the same dish, and write the short "why" lines.
-// It never counts anything. See rank.ts for that.
+// reviewer felt, tidy the tips, and write the short "why" lines.
+// It never counts anything (rank.ts) and doesn't decide which names are one dish (family.ts).
 
 import { specific } from "./rank.ts";
-import { dishKey, sentenceCase } from "./text.ts";
-import type { Course, Dish, Feel, Group, Place, Review, Tagged } from "./types.ts";
+import { dishKey } from "./text.ts";
+import type { Course, Dish, Feel, Place, Review, Tagged } from "./types.ts";
 
 /**
  * Runs one prompt and returns the model's JSON. Swappable, so tests don't need a model.
@@ -176,105 +176,7 @@ export async function tagReviews(
   return { tagged: results.flatMap((r) => r.tagged), tips: results.flatMap((r) => r.tips), read };
 }
 
-// ---------- Step 2: which names are the same dish
-
-const GROUP_SCHEMA = {
-  type: "object",
-  properties: {
-    same: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: { name: { type: "string" }, names: { type: "array", items: { type: "string" } } },
-        required: ["name", "names"],
-      },
-    },
-    categories: { type: "array", items: { type: "string" } },
-  },
-  required: ["same", "categories"],
-};
-
-type Name = { key: string; shown: string; count: number };
-
-/**
- * One-word names that head two or more longer names ("ramen" beside "tonkotsu ramen" and
- * "shoyu ramen") may be a category and not a dish. Only these are put to the model as possible
- * categories: asked about every name, it calls far too many of them one.
- */
-export function categoryCandidates(names: Name[]): Name[] {
-  const longer = names.map((n) => n.key.split(" ")).filter((w) => w.length > 1);
-  return names.filter((n) => !n.key.includes(" ") && longer.filter((w) => w[0] === n.key || w.at(-1) === n.key).length >= 2);
-}
-
-/** Two spellings of one word, like "phad thai" and "pad thai". */
-function closeSpelling(a: string, b: string): boolean {
-  if (Math.min(a.length, b.length) < 6 || Math.abs(a.length - b.length) > 2) return false;
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = row;
-  }
-  return prev[b.length] <= 2;
-}
-
-/** A short form and its long form share all the short one's words: "tonkotsu" and "tonkotsu ramen". */
-function sameWords(a: string, b: string): boolean {
-  const x = a.split(" ");
-  const y = new Set(b.split(" "));
-  const [small, big] = x.length <= y.size ? [x, y] : [b.split(" "), new Set(x)];
-  return small.every((w) => big.has(w)) || closeSpelling(a, b);
-}
-
-/** `names` is key to the spelling reviewers used most, with how many reviews used it. */
-export async function groupNames(ask: Ask, place: Place, names: Name[]): Promise<Group[]> {
-  const top = [...names].sort((a, b) => b.count - a.count).slice(0, 40);
-  if (top.length < 2) return [];
-  const maybe = categoryCandidates(top);
-  const prompt = `${about(place)}
-
-These are names reviewers used for things on the menu, with how many reviews used each.
-
-Find names that mean the same menu item: a different spelling, a plural, an abbreviation, a different word order, or a shorter way of saying the same thing ("tonkotsu" and "tonkotsu ramen" at a ramen shop, "karaage" and "karaage chicken").
-Do not join different items. A name with an extra describing word is usually its own item ("black garlic tonkotsu" is not "tonkotsu ramen", "spicy miso ramen" is not "miso ramen"), and a topping is not the dish it goes on ("chashu" is not "chashu rice bowl"). When unsure, leave them apart.
-
-Answer with:
-- "same": one entry per group of two or more names that mean the same item. "name" is the clearest name for the item, "names" are the names from the list, written exactly as listed. Leave out names that have no twin.
-- "categories": ${maybe.length ? `of these names only: ${maybe.map((n) => `"${n.shown}"`).join(", ")}. List the ones that are a whole category of dishes here and not one item you could order (like "ramen" at a ramen shop or "tacos" at a taqueria). A name that is one specific item stays out.` : "an empty list."}
-
-${top.map((n) => `- ${n.shown} (${n.count})`).join("\n")}`;
-
-  let raw: unknown;
-  try {
-    raw = await ask("You tidy up lists of restaurant menu items." + COMPACT, prompt, GROUP_SCHEMA, 1200);
-  } catch {
-    return [];
-  }
-  const answer = asObject(raw);
-  if (!answer) return [];
-  const known = new Map(top.map((n) => [n.key, n]));
-  const keysOf = (v: unknown): string[] => [
-    ...new Set((Array.isArray(v) ? v : []).map((n) => (typeof n === "string" ? dishKey(n.replace(/\s*\(\d+\)\s*$/, "")) : "")).filter((k) => known.has(k))),
-  ];
-  const allowed = new Set(maybe.map((n) => n.key));
-  const generic = new Set(keysOf(answer.categories).filter((k) => allowed.has(k)));
-  const used = new Set<string>(generic);
-  const groups: Group[] = [...generic].map((k) => ({ name: sentenceCase(known.get(k)!.shown), keys: [k], generic: true, course: null }));
-  for (const g of Array.isArray(answer.same) ? answer.same : []) {
-    // The name reviewers used most leads; the rest must be forms of it, or they were put here by mistake.
-    const members = keysOf(g?.names).filter((k) => !used.has(k)).sort((a, b) => known.get(b)!.count - known.get(a)!.count);
-    const keys = members.filter((k, i) => i === 0 || sameWords(k, members[0]));
-    if (keys.length < 2) continue;
-    keys.forEach((k) => used.add(k));
-    const named = typeof g?.name === "string" ? g.name.trim() : "";
-    // The model's name is used only if it is one of the forms too, not something it made up.
-    const name = named.length > 1 && named.length <= 60 && keys.some((k) => sameWords(dishKey(named), k)) ? named : known.get(keys[0])!.shown;
-    groups.push({ name: sentenceCase(name), keys, generic: false, course: null });
-  }
-  return groups;
-}
-
-// ---------- Step 3: similar tips said by several people
+// ---------- Step 2: similar tips said by several people
 
 const TIPS_SCHEMA = {
   type: "object",
@@ -318,7 +220,7 @@ ${list.map((t, i) => `${i + 1}. ${t.text}`).join("\n")}`;
   return out.sort((a, b) => b.count - a.count).slice(0, 5);
 }
 
-// ---------- Step 4: why people order it
+// ---------- Step 3: why people order it
 
 const WHY_SCHEMA = {
   type: "object",

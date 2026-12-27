@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildDishes, forTwo, specific, verdict } from "./rank.ts";
-import { dishKey, findQuote, sentenceCase, sized } from "./text.ts";
+import { dishKey, findQuote, latinShare, sentenceCase, sized } from "./text.ts";
 import type { Group, Review, Tagged } from "./types.ts";
 
 const NOW = Date.parse("2026-12-01");
@@ -159,4 +159,19 @@ test("single passing mentions drop off once several dishes have real backing", (
   assert.deepEqual(buildDishes(reviews, tagged, [], [], NOW).dishes.map((d) => d.name).sort(), ["Pie", "Ribs", "Wings"]);
   // With little to go on, everything stays.
   assert.equal(buildDishes(reviews, [tag(0, "ribs"), tag(6, "pickles")], [], [], NOW).dishes.length, 2);
+});
+
+test("praise words are not part of a name, and readable quotes lead", () => {
+  assert.equal(dishKey("great ramen"), "ramen");
+  assert.equal(dishKey("Best Poutine"), "poutine");
+  assert.equal(sentenceCase("blt"), "BLT");
+  assert.equal(sentenceCase("bbq pork bun"), "BBQ pork bun");
+  assert.ok(latinShare("The ramen was rich.") > 0.99);
+  assert.ok(latinShare("ラーメンは美味しかったです ramen") < 0.7);
+  const reviews = [review("ラーメンは日本のものには少し劣りますが、tonkotsu ramen 美味しかったです。"), review("The tonkotsu ramen is rich and worth the wait.")];
+  const { dishes } = buildDishes(reviews, [tag(0, "tonkotsu ramen"), tag(1, "tonkotsu ramen", "love", "tonkotsu ramen is rich")], [], [], NOW);
+  assert.equal(dishes[0].quotes[0].text, "The tonkotsu ramen is rich and worth the wait.");
+  // The name shown drops the praise too.
+  const named = buildDishes([review("Great ramen."), review("Great ramen again.")], [tag(0, "great ramen"), tag(1, "great ramen")], [], [], NOW);
+  assert.equal(named.dishes[0].name, "Ramen");
 });

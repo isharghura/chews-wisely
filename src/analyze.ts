@@ -15,7 +15,7 @@ export type Progress =
 export const REVIEWS_WANTED = 100;
 
 /** Goes up whenever the counting changes enough that places already read should be counted again. */
-export const VERSION = 3;
+export const VERSION = 4;
 
 export type Fetched = { reviews: Review[]; topics: Topic[] };
 

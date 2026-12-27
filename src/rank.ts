@@ -2,7 +2,7 @@
 // the model only says who talked about what, and this file does all the counting.
 
 import type { Head } from "./family.ts";
-import { dishKey, findQuote, sentenceCase, sized, words } from "./text.ts";
+import { dishKey, findQuote, latinShare, PRAISE, sentenceCase, sized, words } from "./text.ts";
 import type { Course, Dish, Feel, ForTwo, Group, Photo, Quote, Review, Tagged, Topic, Verdict } from "./types.ts";
 
 const YEAR = 365 * 86_400_000;
@@ -26,7 +26,10 @@ export function namesByKey(tagged: Tagged[]): Map<string, Map<string, number>> {
     if (!key) continue;
     const names = out.get(key) ?? new Map<string, number>();
     // "the birria tacos" and "birria tacos" are one spelling, and what it came with isn't part of the name.
-    const shown = t.name.trim().toLowerCase().replace(/^(the|a|an|their|our|my|some)\s+/, "").replace(/\s+(with|w\/)\s.*$/, "");
+    const said = t.name.trim().toLowerCase().replace(/^(the|a|an|their|our|my|some)\s+/, "").replace(/\s+(with|w\/)\s.*$/, "");
+    // "great ramen" is shown as "ramen": the praise is the reviewer's, not the menu's.
+    const [first, ...rest] = said.split(" ");
+    const shown = rest.length && PRAISE.has(first) ? rest.join(" ") : said;
     names.set(shown, (names.get(shown) ?? 0) + 1);
     out.set(key, names);
   }
@@ -117,7 +120,8 @@ export function buildDishes(
         const length = text.length < 40 ? 2 : text.length > 180 ? 1 : 0;
         quotes.push({
           text, author: r.author, rating: r.rating, date: r.date, link: r.link, feel: s.feel,
-          order: later + RANK_OF[s.feel] * 10 + length * 2 + (1 - recency(r.date, now)) * 4,
+          // A quote the reader can't read goes after the ones they can.
+          order: later + RANK_OF[s.feel] * 10 + length * 2 + (1 - recency(r.date, now)) * 4 + (latinShare(text) < 0.7 ? 60 : 0),
         });
       }
       if (s.feel === "love" || s.feel === "like") {
@@ -259,6 +263,8 @@ const VAGUE = new Set([
 const VAGUE_ALONE = new Set([
   "appetizers", "appetizer", "entrees", "entree", "desserts", "mains", "starters", "sides", "apps", "cocktails", "cocktail", "beer", "beers",
   "wine", "wines", "seafood", "sauce", "sauces", "meat", "meats", "plate", "plates", "platter", "platters", "combo", "combos", "special", "specials",
+  // Parts of a dish, not dishes.
+  "broth", "gravy", "topping", "toppings", "crust", "dough", "filling", "batter", "seasoning",
 ]);
 
 /** Does this name look like a real menu item rather than a shrug? */

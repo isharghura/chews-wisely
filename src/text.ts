@@ -9,6 +9,8 @@ export const words = (s: string) =>
 const FILLER = new Set(["the", "a", "an", "their", "our", "my", "some", "of", "with", "and", "n"]);
 // "small fries", "half a dozen falafels" and "a side of rice" are the fries, the falafel and the rice.
 const SIZE = new Set(["small", "medium", "large", "half", "dozen", "side", "order", "piece", "pc", "portion", "serving"]);
+// Praise is not part of the name either: "great ramen" is the ramen.
+export const PRAISE = new Set(["great", "good", "best", "amazing", "delicious", "awesome", "excellent", "tasty", "fantastic", "incredible", "perfect", "favorite", "favourite", "yummy", "nice", "famous", "authentic", "wonderful", "lovely", "solid", "decent"]);
 // Two words reviewers use for one thing.
 const SAME: Record<string, string> = { platter: "plate" };
 
@@ -24,7 +26,7 @@ export function dishKey(name: string): string {
   // "tonkotsu ramen with extra chashu" is still the tonkotsu ramen.
   const base = name.replace(/\s+(with|w\/)\s.*$/i, "");
   const kept = words(base).filter((w) => !FILLER.has(w)).map(singular).map((w) => SAME[w] ?? w);
-  const named = kept.filter((w) => !SIZE.has(w) && !/^\d+$/.test(w));
+  const named = kept.filter((w) => !SIZE.has(w) && !PRAISE.has(w) && !/^\d+$/.test(w));
   // "Side order" on its own is still something, just not much.
   return (named.length ? named : kept).join(" ");
 }
@@ -49,8 +51,18 @@ export function sentenceCase(s: string): string {
   const parts = t.split(" ");
   const titled = parts.length > 1 && parts.every((w) => !/^[a-z]/.test(w));
   if (!titled && t !== t.toLowerCase()) return t[0].toUpperCase() + t.slice(1);
-  const out = parts.map((w) => (/^[A-Z]{2,4}$/.test(w) ? w : w.toLowerCase())).join(" ");
+  if (SHORT.has(t.toLowerCase())) return t.toUpperCase();
+  const out = parts.map((w) => (/^[A-Z]{2,4}$/.test(w) || SHORT.has(w.toLowerCase()) ? w.toUpperCase() : w.toLowerCase())).join(" ");
   return out[0].toUpperCase() + out.slice(1);
+}
+
+// Initials the model hands back in lowercase.
+const SHORT = new Set(["blt", "bbq", "pb&j", "ipa"]);
+
+/** How much of a text's lettering is Latin script. The page is in English, so quotes it can show lead. */
+export function latinShare(text: string): number {
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  return letters ? (text.match(/\p{Script=Latin}/gu)?.length ?? 0) / letters : 1;
 }
 
 type Span = { start: number; end: number };

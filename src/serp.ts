@@ -123,6 +123,12 @@ export async function searchPlaces(
   return parsePlaces(await call(source, params, spend)).slice(0, 8);
 }
 
+/** The restaurants Google lists first around a point. `zoom` sets how wide an area it looks at. */
+export async function placesAround(source: Source, at: { lat: number; lng: number }, zoom: number, spend?: Spend): Promise<Place[]> {
+  const params = { engine: "google_maps", type: "search", q: "restaurants", ll: `@${at.lat.toFixed(5)},${at.lng.toFixed(5)},${zoom}z` };
+  return parsePlaces(await call(source, params, spend));
+}
+
 // ---------- Reviews
 
 /** What the reviewer answered when Google asked about the visit. Kept as given: short text and numbers only. */

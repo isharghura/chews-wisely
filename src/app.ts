@@ -1,7 +1,8 @@
 import { Hono, type Context } from "hono";
 import { analyze, VERSION, type Fetched, type Progress } from "./analyze.ts";
 import { now, type Bindings } from "./env.ts";
-import { searchPlaces, SourceError } from "./serp.ts";
+import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
+import { placesAround, searchPlaces, SourceError } from "./serp.ts";
 import type { Ask } from "./tag.ts";
 import { clean, fold, slug } from "./text.ts";
 import type { Analysis, Place } from "./types.ts";
@@ -14,6 +15,10 @@ const FRESH = 30 * DAY; // how long a read of a restaurant is trusted
 const SEARCH_FRESH = 14 * DAY;
 const DAILY_LOOKUPS = 6; // new restaurants one visitor can have read in a day
 const DAILY_SEARCHES = 40;
+const DAILY_AREAS = 12; // "restaurants around here" lookups one visitor can set off in a day
+const AREA_FRESH = 14 * DAY;
+const KNOWN_FOR = 90 * DAY; // a place nobody has come across in this long may have closed
+const KEEP_FOR_READS = 30; // requests the map leaves alone, so reading a restaurant still works late in the month
 const CALLS_PER_LOOKUP = 3;
 const DEFAULT_CAP = 240; // of SerpApi's free 250 a month
 const DEFAULT_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
@@ -65,6 +70,23 @@ const num = (v: unknown) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Where the visitor says they are, or failing that Cloudflare's guess from the connection. */
+function whereabouts(c: C): Spot | null {
+  const cf = (c.req.raw as Request & { cf?: { latitude?: string; longitude?: string } }).cf;
+  return spot(num(c.req.query("lat")), num(c.req.query("lng"))) ?? spot(num(cf?.latitude), num(cf?.longitude));
+}
+
+/** Statements that save what a search found. `listed` marks places that came from looking around a spot. */
+function savePlaces(db: D1Database, places: Place[], t: string, listed: 0 | 1): D1PreparedStatement[] {
+  return places.map((p) =>
+    db
+      .prepare(
+        "INSERT INTO places (cid, data_id, name, json, seen_at, lat, lng, listed) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (cid) DO UPDATE SET data_id = excluded.data_id, name = excluded.name, json = excluded.json, seen_at = excluded.seen_at, lat = excluded.lat, lng = excluded.lng, listed = MAX(places.listed, excluded.listed)",
+      )
+      .bind(p.cid, p.dataId, p.name, JSON.stringify(p), t, p.lat, p.lng, listed),
+  );
+}
+
 async function topDishes(db: D1Database, cids: string[]): Promise<Map<string, string | null>> {
   if (!cids.length) return new Map();
   const { results } = await db
@@ -78,11 +100,8 @@ app.get("/api/search", async (c) => {
   const q = clean(c.req.query("q") ?? "").slice(0, 80);
   if (q.length < 2) return c.json({ places: [] });
 
-  // Results lean toward where the visitor is. Cloudflare's guess from the connection is enough.
-  const cf = (c.req.raw as Request & { cf?: { latitude?: string; longitude?: string } }).cf;
-  const lat = num(c.req.query("lat")) ?? num(cf?.latitude);
-  const lng = num(c.req.query("lng")) ?? num(cf?.longitude);
-  const near = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+  // Results lean toward where the visitor is.
+  const near = whereabouts(c);
   const key = `${fold(q)}|${near ? `${near.lat.toFixed(1)},${near.lng.toFixed(1)}` : ""}`;
 
   let places: Place[] | null = null;
@@ -109,11 +128,7 @@ app.get("/api/search", async (c) => {
     await c.env.DB.batch([
       c.env.DB.prepare("INSERT OR REPLACE INTO searches (key, json, created_at) VALUES (?, ?, ?)").bind(key, JSON.stringify(places), t),
       c.env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, 1) ON CONFLICT (bucket, who) DO UPDATE SET n = n + 1").bind(`search:${today()}`, who),
-      ...places.map((p) =>
-        c.env.DB.prepare(
-          "INSERT INTO places (cid, data_id, name, json, seen_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (cid) DO UPDATE SET data_id = excluded.data_id, name = excluded.name, json = excluded.json, seen_at = excluded.seen_at",
-        ).bind(p.cid, p.dataId, p.name, JSON.stringify(p), t),
-      ),
+      ...savePlaces(c.env.DB, places, t, 0),
     ]);
   }
 
@@ -121,6 +136,97 @@ app.get("/api/search", async (c) => {
   return c.json({
     places: places.map((p) => ({ ...p, slug: `${slug(p.name)}-${p.cid}`, read: tops.has(p.cid), topDish: tops.get(p.cid) ?? null })),
   });
+});
+
+// ---------- Around a spot: what the map shows
+
+const areaKey = (at: Spot, ring: Ring) => {
+  const g = snap(at, ring);
+  return `area:${ring.minutes}:${g.lat},${g.lng}`;
+};
+
+/** Places we already know inside the ring, nearest first. Costs nothing. */
+async function known(db: D1Database, at: Spot, ring: Ring) {
+  const b = box(at, ring.metres);
+  const { results } = await db
+    .prepare(
+      "SELECT p.json, a.top_dish, a.cid AS read FROM places p LEFT JOIN analyses a ON a.cid = p.cid WHERE p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ? AND p.seen_at > ? AND (p.listed = 1 OR a.cid IS NOT NULL) LIMIT 400",
+    )
+    .bind(b.south, b.north, b.west, b.east, new Date(Date.now() - KNOWN_FOR).toISOString())
+    .all<{ json: string; top_dish: string | null; read: string | null }>();
+  const out = [];
+  for (const r of results) {
+    const p = JSON.parse(r.json) as Place;
+    if (p.lat === null || p.lng === null || /permanently closed/i.test(p.open ?? "")) continue;
+    const m = metres(at, { lat: p.lat, lng: p.lng });
+    if (m > ring.metres) continue;
+    out.push({
+      cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, type: p.type, rating: p.rating, reviews: p.reviews,
+      price: p.price, thumbnail: p.thumbnail, lat: p.lat, lng: p.lng,
+      // Opening hours are out of date by the time anyone sees them. A closure is not.
+      closed: /temporarily closed/i.test(p.open ?? ""),
+      read: !!r.read, topDish: r.top_dish, metres: Math.round(m), walk: walkMinutes(m),
+    });
+  }
+  return out.sort((x, y) => x.metres - y.metres).slice(0, 40);
+}
+
+async function nearAnswer(c: C, at: Spot, ring: Ring, note?: string) {
+  const key = areaKey(at, ring);
+  const row = await c.env.DB.prepare("SELECT created_at FROM searches WHERE key = ?").bind(key).first<{ created_at: string }>();
+  return c.json({
+    at,
+    ring: ring.minutes,
+    places: await known(c.env.DB, at, ring),
+    // Whether Google has been asked about this spot lately. If not, the list is only what we happen to know.
+    looked: !!row && Date.now() - Date.parse(row.created_at) < AREA_FRESH,
+    canLook: !!c.env.SERPAPI_KEY,
+    note: note ?? null,
+  });
+}
+
+app.get("/api/near", async (c) => {
+  const at = whereabouts(c);
+  if (!at) return c.json({ at: null, places: [], looked: false, canLook: !!c.env.SERPAPI_KEY, note: null });
+  return nearAnswer(c, at, ringFor(Number(c.req.query("ring"))));
+});
+
+// Asks Google what restaurants are around the pin. This is the part that spends a request.
+app.post("/api/near", async (c) => {
+  const at = spot(num(c.req.query("lat")), num(c.req.query("lng")));
+  if (!at) return fail(c, 400, "no_spot", "Move the pin to where you want to look.");
+  const ring = ringFor(Number(c.req.query("ring")));
+  const key = areaKey(at, ring);
+  const env = c.env;
+
+  const row = await env.DB.prepare("SELECT created_at FROM searches WHERE key = ?").bind(key).first<{ created_at: string }>();
+  if (row && Date.now() - Date.parse(row.created_at) < AREA_FRESH) return nearAnswer(c, at, ring);
+
+  if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
+  const who = await visitor(c);
+  if ((await used(env.DB, `area:${today()}`, who)) >= DAILY_AREAS) {
+    return nearAnswer(c, at, ring, "That's all the looking around for one day. These are the places already known here.");
+  }
+  if ((await callsLeft(env)) <= KEEP_FOR_READS) {
+    return nearAnswer(c, at, ring, "This month's free lookups are nearly gone, so the map can only show places it already knows.");
+  }
+
+  let spent = 0;
+  let places: Place[];
+  try {
+    places = await placesAround(source(env), snap(at, ring), ring.zoom, () => spent++);
+  } catch (e) {
+    return sourceFailure(c, e);
+  } finally {
+    c.executionCtx.waitUntil(bump(env.DB, `source:${month()}`, "all", spent));
+  }
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR REPLACE INTO searches (key, json, created_at) VALUES (?, ?, ?)").bind(key, JSON.stringify(places.map((p) => p.cid)), t),
+    env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, 1) ON CONFLICT (bucket, who) DO UPDATE SET n = n + 1").bind(`area:${today()}`, who),
+    ...savePlaces(env.DB, places, t, 1),
+  ]);
+  return nearAnswer(c, at, ring);
 });
 
 // ---------- One restaurant

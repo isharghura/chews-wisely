@@ -72,6 +72,9 @@ img { display: block; max-width: 100%; }
 .under { margin-top: 10px; font-size: 14px; color: var(--soft); min-height: 21px; }
 .under button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
+.nearby { display: flex; align-items: center; justify-content: center; height: 50px; margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; font-weight: 600; }
+.nearby:active { transform: translateY(1px); }
+
 .label { font: 600 12px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--soft); }
 section { margin-top: 38px; }
 section > .label { margin-bottom: 6px; }
@@ -82,14 +85,49 @@ section > .label { margin-bottom: 6px; }
 .places .name { font-weight: 600; line-height: 1.25; }
 .places .where { color: var(--soft); font-size: 14px; line-height: 1.35; margin-top: 2px; }
 .places .get { color: var(--green); font-size: 14px; font-weight: 600; margin-top: 3px; }
+.places .shut { color: var(--warn); font-size: 14px; margin-top: 2px; }
+.places li.on { background: color-mix(in srgb, var(--green) 9%, transparent); margin: 0 -20px; padding: 0 20px; }
 .places .txt { min-width: 0; flex: 1; }
 .chev { flex: none; color: var(--soft); opacity: 0.6; }
+.walk { flex: none; color: var(--soft); font-size: 14px; font-variant-numeric: tabular-nums; }
 
 .note { color: var(--soft); padding: 18px 0; text-wrap: pretty; }
 .note strong { color: var(--ink); font-weight: 600; }
 .note a { text-decoration-color: var(--line); text-underline-offset: 3px; }
 .how { margin-top: 52px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--soft); font-size: 14px; text-wrap: pretty; }
 .how a { text-underline-offset: 3px; }
+
+/* ---------- The map */
+.mapbox { position: relative; margin: 12px -20px 0; height: clamp(300px, 54dvh, 470px); background: var(--line); overflow: hidden; }
+/* Two classes, because the map's own stylesheet loads later and would otherwise set this back to "relative". */
+.mapbox .canvas { position: absolute; inset: 0; }
+.ring { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid var(--green); background: color-mix(in srgb, var(--green) 7%, transparent); pointer-events: none; }
+/* A teardrop whose tip touches the middle of the map. It lifts while the map is moving. */
+.pin { position: absolute; left: calc(50% - 13px); top: calc(50% - 31.4px); width: 26px; height: 26px; border-radius: 50% 50% 50% 0; rotate: -45deg; background: var(--ink); pointer-events: none; transition: translate 0.15s ease; }
+.pin::after { content: ""; position: absolute; inset: 8px; border-radius: 50%; background: var(--bg); }
+.pin.up { translate: 0 -7px; }
+.here { position: absolute; top: 10px; right: 10px; height: 40px; padding: 0 13px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; font-size: 14.5px; font-weight: 600; }
+.here[disabled] { opacity: 0.6; }
+
+/* A place on the map: a big tap target with a small dot in the middle. */
+.dot { width: 34px; height: 34px; display: grid; place-items: center; text-decoration: none; }
+.dot::before { content: ""; width: 13px; height: 13px; border-radius: 50%; background: var(--ink); border: 2px solid var(--bg); transition: scale 0.12s ease; }
+.dot.read::before { background: var(--green); }
+.dot span { display: none; position: absolute; bottom: 30px; left: 50%; translate: -50%; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding: 6px 10px; background: var(--ink); color: var(--bg); border-radius: 8px; font: 600 13.5px/1.2 var(--sans); }
+.dot.low span { bottom: auto; top: 30px; }
+.dot.left span { left: 4px; translate: 0; }
+.dot.right span { left: auto; right: 4px; translate: 0; }
+.dot.on { z-index: 3; }
+.dot.on::before { scale: 1.45; }
+.dot.on span { display: block; }
+.you { width: 14px; height: 14px; border-radius: 50%; background: #3f73c4; border: 2px solid #fff; box-shadow: 0 0 0 5px rgba(63, 115, 196, 0.22); pointer-events: none; }
+
+.reach { margin-top: 14px; color: var(--soft); }
+.reach button { min-width: 40px; height: 40px; margin: 0 1px; padding: 0 8px; background: none; border: 1px solid transparent; border-radius: 10px; color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.reach button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); text-decoration: none; }
+.look { display: block; width: 100%; height: 52px; border: 0; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
+.reach + div section:first-child { margin-top: 22px; }
+.maplibregl-ctrl-attrib { font: 11px/1.4 var(--sans); }
 
 /* ---------- A restaurant */
 .place { padding-top: 22px; }
@@ -176,10 +214,13 @@ li.open .peek { display: none; }
 .toast { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14.5px; z-index: 20; }
 
 @media (prefers-reduced-motion: reduce) {
+  .pin, .dot::before { transition: none; }
   .wait img { animation: none; }
   .track i { transition: none; }
 }
 @media (min-width: 640px) {
   main { padding-top: 28px; }
+  .mapbox { margin: 16px 0 0; border-radius: 16px; }
+  .places li.on { margin: 0 -12px; padding: 0 12px; border-radius: 10px; }
   .strip button { width: 120px; height: 120px; }
 }

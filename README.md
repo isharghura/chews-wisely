@@ -4,7 +4,7 @@
 
 I can never decide what to order. Every time I sit down at a restaurant I end up scrolling through Google reviews and photos trying to work out what's actually good there, and it takes forever. So I made this to do the scrolling for me.
 
-You type in a restaurant. It reads about 100 of the place's Google reviews and tells you which dish people keep bringing up, how many of them, and what they said about it. Under that you get the other dishes in order, the ones people complain about, and any practical stuff reviewers mention, like "cash only" or "there's always a line on weekends".
+You type in a restaurant, or open the map and pick one near you. It reads about 100 of the place's Google reviews and tells you which dish people keep bringing up, how many of them, and what they said about it. Under that you get the other dishes in order, the ones people complain about, and any practical stuff reviewers mention, like "cash only" or "there's always a line on weekends".
 
 Try it here: https://chewswisely.pages.dev
 
@@ -17,6 +17,8 @@ It finds the restaurant on Google Maps and pulls about 100 reviews, a mix of the
 A small AI model on Cloudflare then goes through each review and writes down which dishes it mentions and whether the person liked them. That's the only thing the model does. The counting and ranking is ordinary code in `src/rank.ts` and `src/family.ts`, so the numbers are real counts, and every quote on the page is checked against the review it came from before it's shown. The photos are the ones reviewers posted.
 
 Once a place has been read it's saved for 30 days, so the next person gets it instantly.
+
+The map is [MapLibre](https://maplibre.org) with [OpenFreeMap](https://openfreemap.org) tiles, so there's no map key to set up. You move the map under a pin, pick how far you'd walk (5, 10 or 20 minutes), and it lists the restaurants inside the ring. Where you are isn't stored. When it asks Google what's around, it sends a grid point near the pin, not the pin itself.
 
 ## Running your own
 
@@ -55,13 +57,17 @@ If you're changing how the reading or ranking works, you don't have to burn real
 
 `npm test` runs the tests.
 
-## A few honest caveats
+## Things to know
 
 The counts are from a sample of about 100 reviews, not every review a place has. The page says so.
 
 The AI sometimes misreads a review or calls the same dish two different things. That's why the quotes are always shown next to the numbers, so you can judge for yourself.
 
-SerpApi works by reading Google Maps the way a browser would. Google's terms don't love that. It's fine for a small free tool like this, but I wouldn't build a business on it.
+The map only lists the 20 or so restaurants Google shows first for a spot. If yours is missing, type its name.
+
+Walking times are a guess from straight-line distance, not real directions.
+
+SerpApi works by reading Google Maps the way a browser would, which Google's terms don't really allow. That's a big part of why this is a free side project and not a business.
 
 ## License
 

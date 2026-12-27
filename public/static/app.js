@@ -1,4 +1,4 @@
-// Chews Wisely: the whole page. Two views (search, and one restaurant), no framework.
+// Chews Wisely: the whole page. Three views (search, the map, and one restaurant), no framework.
 
 const app = document.getElementById("app");
 
@@ -107,8 +107,11 @@ function go(url, replace = false) {
 function route() {
   view++;
   closeViewer();
+  leaveMap?.();
+  leaveMap = null;
   const m = location.pathname.match(/^\/r\/([^/]+)\/?$/);
   if (m) showPlace(decodeURIComponent(m[1]));
+  else if (/^\/near\/?$/.test(location.pathname)) showNear();
   else showHome(new URLSearchParams(location.search).get("q") ?? "");
 }
 
@@ -128,16 +131,23 @@ const brand = () =>
 
 // ---------- Home and search
 
+/** Keeps what we know about a place for the next page, so its name is on screen before the server answers. */
+const carry = (p) => sessionStorage.setItem(`cw:place:${p.cid}`, JSON.stringify(p));
+
+const stars = (p) => (p.rating ? `${p.rating.toFixed(1)} on Google` : null);
+
 const placeRow = (p) =>
-  h("li", null,
-    h("a", { href: `/r/${p.slug}`, "data-link": true, onclick: () => sessionStorage.setItem(`cw:place:${p.cid}`, JSON.stringify(p)) },
+  h("li", { "data-cid": p.cid },
+    h("a", { href: `/r/${p.slug}`, "data-link": true, onclick: () => carry(p) },
       p.thumbnail ? img(p.thumbnail, 160) : h("div", { class: "thumb" }),
       h("div", { class: "txt" },
         h("div", { class: "name" }, p.name),
-        h("div", { class: "where" }, [p.address, p.rating ? `${p.rating} on Google` : null].filter(Boolean).join(" · ")),
+        // On the map the address is no help, you can see where it is. The rating and the kind of place say more.
+        h("div", { class: "where" }, (p.walk ? [p.rating ? `${p.rating.toFixed(1)}${p.reviews ? ` (${n(p.reviews)})` : ""}` : null, p.type] : [p.address, stars(p)]).filter(Boolean).join(" · ")),
+        p.closed && h("div", { class: "shut" }, "Temporarily closed"),
         p.topDish && h("div", { class: "get" }, `Get the ${lowerFirst(p.topDish)}`),
       ),
-      h("span", { class: "chev", "aria-hidden": "true" }, "›"),
+      p.walk ? h("span", { class: "walk" }, `${p.walk} min`) : h("span", { class: "chev", "aria-hidden": "true" }, "›"),
     ),
   );
 
@@ -166,9 +176,11 @@ async function showHome(q) {
     h("header", { class: "top" }, brand()),
     h("div", { class: "hero" },
       h("h1", null, "Know what to get before you sit down."),
-      h("p", null, "Type a restaurant. Chews Wisely reads its Google reviews and tells you the dish people rave about, why, and how many of them say so."),
+      h("p", null, "Type a restaurant or pick one off the map. It reads the Google reviews and tells you which dish people keep ordering, and how many of them said so."),
     ),
-    form, under, results,
+    form,
+    !q && h("a", { class: "nearby", href: "/near", "data-link": true }, "Places near me"),
+    under, results,
   );
 
   if (q) {
@@ -235,6 +247,270 @@ function nearMe(q) {
   );
 }
 
+// ---------- Near me: a map with a pin you can move
+
+// The same three rings the server knows: minutes on foot, and how far that is in a straight line.
+const RINGS = [{ minutes: 5, metres: 300 }, { minutes: 10, metres: 600 }, { minutes: 20, metres: 1200 }];
+// The folder is named for the version, so browsers can keep these files for good.
+const MAP_FILES = "/static/vendor/maplibre-6.23.1";
+const AROUND_THE_WORLD = 40_075_016.686; // metres, at the equator
+
+let leaveMap = null; // puts the map away when the page changes
+let mapLibrary = null;
+
+/** The map code is big, so it only loads when someone opens the map. */
+function loadMapLibrary() {
+  if (!mapLibrary) {
+    document.head.append(h("link", { rel: "stylesheet", href: `${MAP_FILES}/maplibre-gl.css` }));
+    mapLibrary = import(`${MAP_FILES}/maplibre-gl.mjs`);
+    mapLibrary.catch(() => (mapLibrary = null));
+  }
+  return mapLibrary;
+}
+
+const locate = () =>
+  new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, maximumAge: 60_000, timeout: 10_000 },
+    );
+  });
+
+async function showNear() {
+  const me = view;
+  document.title = "Places near me · Chews Wisely";
+
+  // Coming back from a restaurant: the map should be where you left it.
+  let back = null;
+  try {
+    back = JSON.parse(sessionStorage.getItem("cw:near"));
+  } catch {
+    // nothing saved
+  }
+  let ring = RINGS.find((r) => r.minutes === back?.ring) ?? RINGS[0];
+
+  const canvas = h("div", { class: "canvas" });
+  const ringEl = h("div", { class: "ring" });
+  const pin = h("div", { class: "pin" });
+  const here = h("button", { class: "here", type: "button" }, "My location");
+  const box = h("div", { class: "mapbox" }, canvas, ringEl, pin, here);
+  const reach = h("p", { class: "reach" });
+  const results = h("div", { "aria-live": "polite" }, h("p", { class: "note" }, "Opening the map…"));
+  paint(h("header", { class: "top" }, brand()), box, reach, results);
+
+  const first = back ?? (await firstSpot());
+  let lib;
+  try {
+    lib = await loadMapLibrary();
+  } catch {
+    lib = null;
+  }
+  if (me !== view) return;
+  if (!lib) {
+    results.replaceChildren(h("p", { class: "note" }, h("strong", null, "The map didn't load. "), "Check your connection, or ", h("a", { href: "/", "data-link": true }, "search by name"), "."));
+    return;
+  }
+
+  // How far to zoom so the ring fills most of the map.
+  const zoomFor = (lat) => {
+    const across = Math.min(box.clientWidth, box.clientHeight) * 0.84;
+    return Math.log2((AROUND_THE_WORLD * Math.cos((lat * Math.PI) / 180) * across) / (512 * 2 * ring.metres));
+  };
+
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  let map;
+  try {
+    map = new lib.Map({
+      container: canvas,
+      style: `https://tiles.openfreemap.org/styles/${dark ? "dark" : "positron"}`,
+      center: first ? [first.lng, first.lat] : [0, 20],
+      zoom: first ? (back?.zoom ?? zoomFor(first.lat)) : 1,
+      // The pin sits in the middle, so zooming has to keep the middle where it is.
+      scrollZoom: { around: "center" },
+      touchZoomRotate: { around: "center" },
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      attributionControl: { compact: true },
+    });
+    map.touchZoomRotate.disableRotation();
+    map.keyboard.disableRotation();
+  } catch {
+    results.replaceChildren(h("p", { class: "note" }, h("strong", null, "This browser can't draw the map. "), h("a", { href: "/", "data-link": true }, "Search by name"), " instead."));
+    return;
+  }
+  leaveMap = () => map.remove();
+
+  const markers = new Map(); // cid -> { marker, el }
+  let chosen = null;
+  let asked = 0;
+  let lookOnArrival = false; // the first time we land on where you really are, look without being asked
+  let you = null;
+
+  const choose = (cid) => {
+    chosen = cid;
+    for (const [id, m] of markers) m.el.classList.toggle("on", id === cid);
+    for (const li of results.querySelectorAll("li[data-cid]")) li.classList.toggle("on", li.dataset.cid === cid);
+    placeLabel();
+  };
+
+  // The name tag sits above its dot, unless that would push it off the edge of the map.
+  const placeLabel = () => {
+    const m = markers.get(chosen);
+    if (!m) return;
+    const { x, y } = map.project(m.marker.getLngLat());
+    m.el.classList.toggle("low", y < 64);
+    m.el.classList.toggle("left", x < 120);
+    m.el.classList.toggle("right", x > box.clientWidth - 120);
+  };
+
+  const sizeRing = () => {
+    const { lat } = map.getCenter();
+    const metresPerPixel = (AROUND_THE_WORLD * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** map.getZoom());
+    ringEl.style.width = ringEl.style.height = `${(2 * ring.metres) / metresPerPixel}px`;
+  };
+
+  const drawReach = () => {
+    reach.replaceChildren(
+      "Within a ",
+      ...RINGS.map((r) =>
+        h("button", { type: "button", "aria-pressed": String(r === ring), "aria-label": `${r.minutes} minute walk`, onclick: () => {
+          if (r === ring) return;
+          ring = r;
+          drawReach();
+          sizeRing();
+          const c = map.getCenter();
+          map.easeTo({ center: c, zoom: zoomFor(c.lat) }); // ends in a "moveend", which fetches the list
+        } }, r.minutes),
+      ),
+      " minute walk",
+    );
+  };
+
+  function draw(data, problem) {
+    const places = data?.places ?? [];
+    // Dots: keep the ones still in the ring, so they don't blink every time the map moves.
+    const keep = new Set(places.map((p) => p.cid));
+    for (const [cid, m] of markers) {
+      if (!keep.has(cid)) {
+        m.marker.remove();
+        markers.delete(cid);
+      }
+    }
+    for (const p of places) {
+      if (markers.has(p.cid)) continue;
+      // First tap names the place, second tap opens it.
+      const el = h("a", { class: `dot${p.read ? " read" : ""}`, href: `/r/${p.slug}`, "data-link": true, "aria-label": p.name, onclick: (e) => {
+        if (chosen === p.cid) return carry(p);
+        e.preventDefault();
+        e.stopPropagation();
+        choose(p.cid);
+      } }, h("span", null, p.name, " ›"));
+      markers.set(p.cid, { el, marker: new lib.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map) });
+    }
+    if (chosen && !keep.has(chosen)) chosen = null;
+
+    const lookButton = (text) => h("button", { class: "look", type: "button", onclick: look }, text);
+    const kids = [];
+    if (places.length) kids.push(h("section", null, h("h2", { class: "label" }, "Nearest first"), placeList(places)));
+    if (problem) kids.push(h("p", { class: "note" }, problem));
+    else if (data.note) kids.push(h("p", { class: "note" }, data.note));
+    else if (!data.canLook) kids.push(h("p", { class: "note" }, "Search isn't switched on yet, so the map only shows places that have already been read."));
+    else if (!data.looked) {
+      kids.push(
+        h("p", { class: "note" }, places.length ? "That's only what's already been looked up around here." : "Nobody has looked around here yet."),
+        lookButton(places.length ? "Look for more here" : "Find restaurants here"),
+      );
+    } else if (!places.length) kids.push(h("p", { class: "note" }, h("strong", null, "Nothing inside the ring. "), "Try a longer walk, or move the map."));
+    else kids.push(h("p", { class: "note" }, "Google only gives the first 20 or so for a spot. If yours isn't here, ", h("a", { href: "/", "data-link": true }, "search for it by name"), "."));
+    results.replaceChildren(...kids);
+    choose(chosen);
+  }
+
+  const spotNow = () => {
+    const c = map.getCenter();
+    return { lat: c.lat.toFixed(5), lng: c.lng.toFixed(5) };
+  };
+
+  async function refresh() {
+    const at = spotNow();
+    const arrived = lookOnArrival;
+    lookOnArrival = false;
+    sessionStorage.setItem("cw:near", JSON.stringify({ lat: Number(at.lat), lng: Number(at.lng), ring: ring.minutes, zoom: map.getZoom() }));
+    if (map.getZoom() < 11) {
+      // Zoomed out to a whole city or country: the ring is a speck, so there is nothing sensible to list.
+      asked++;
+      return draw({ places: [], looked: true, canLook: true }, "Zoom in to where you are, or tap My location.");
+    }
+    const mine = ++asked;
+    const { ok, data } = await api(`/api/near?lat=${at.lat}&lng=${at.lng}&ring=${ring.minutes}`);
+    if (me !== view || mine !== asked) return;
+    if (!ok) return draw(null, data.message ?? "Couldn't load what's around here. Try again.");
+    if (arrived && !data.looked && data.canLook && !data.note) return look();
+    draw(data);
+  }
+
+  async function look() {
+    const at = spotNow();
+    const mine = ++asked;
+    results.querySelector(".look")?.replaceWith(h("p", { class: "note" }, "Asking Google what's around here…"));
+    if (!results.childNodes.length || results.querySelector(".note")?.textContent === "Opening the map…") {
+      results.replaceChildren(h("p", { class: "note" }, "Asking Google what's around here…"));
+    }
+    const { ok, data } = await api(`/api/near?lat=${at.lat}&lng=${at.lng}&ring=${ring.minutes}`, { method: "POST" });
+    if (me !== view || mine !== asked) return;
+    if (!ok) return draw({ places: [], looked: true, canLook: true }, data.message ?? "That didn't work. Try again in a minute.");
+    draw(data);
+  }
+
+  let timer = 0;
+  map.on("move", sizeRing);
+  map.on("movestart", () => pin.classList.add("up"));
+  map.on("moveend", () => {
+    pin.classList.remove("up");
+    placeLabel();
+    clearTimeout(timer);
+    timer = setTimeout(refresh, 250);
+  });
+
+  async function goToMe(announce) {
+    here.disabled = true;
+    const spot = await locate();
+    here.disabled = false;
+    if (me !== view) return;
+    if (!spot) {
+      if (announce) toast("Couldn't get your location. Move the map instead.");
+      return;
+    }
+    store.set("cw:spot", { lat: spot.lat.toFixed(3), lng: spot.lng.toFixed(3), at: Date.now() });
+    if (!you) you = new lib.Marker({ element: h("div", { class: "you", "aria-label": "You are here" }) });
+    you.setLngLat([spot.lng, spot.lat]).addTo(map);
+    lookOnArrival = true;
+    asked++; // whatever was being fetched for the rough starting point no longer matters
+    map.jumpTo({ center: [spot.lng, spot.lat], zoom: zoomFor(spot.lat) });
+  }
+  here.addEventListener("click", () => goToMe(true));
+
+  drawReach();
+  sizeRing();
+  if (back) refresh();
+  else {
+    if (first) refresh();
+    else draw({ places: [], looked: true, canLook: true }, "Move the map to where you are, or tap My location.");
+    goToMe(false);
+  }
+}
+
+/** A rough starting point while the phone works out where it really is. */
+async function firstSpot() {
+  const spot = store.get("cw:spot", null);
+  if (spot && Date.now() - spot.at < 6 * 3600_000) return { lat: Number(spot.lat), lng: Number(spot.lng) };
+  const { ok, data } = await api("/api/near");
+  return ok ? data.at : null;
+}
+
 // ---------- One restaurant
 
 function placeHead(place, extra) {
@@ -243,7 +519,7 @@ function placeHead(place, extra) {
     h("h1", null, place.name),
     h("p", { class: "meta" },
       [place.type, place.address].filter(Boolean).join(" · "),
-      place.rating ? h("span", null, (place.type || place.address ? " · " : "") + `${place.rating} on Google` + (place.reviews ? ` (${plural(place.reviews, "review")})` : "")) : null,
+      place.rating ? h("span", null, (place.type || place.address ? " · " : "") + stars(place) + (place.reviews ? ` (${plural(place.reviews, "review")})` : "")) : null,
       maps && h("span", null, " · ", h("a", { href: maps, target: "_blank", rel: "noopener" }, "Map")),
     ),
     // Hours go stale, but a closure is worth knowing before you set out.

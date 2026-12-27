@@ -98,7 +98,8 @@ section > .label { margin-bottom: 6px; }
 .how a { text-underline-offset: 3px; }
 
 /* ---------- The map */
-.mapbox { position: relative; margin: 12px -20px 0; height: clamp(300px, 54dvh, 470px); background: var(--line); overflow: hidden; }
+/* "svh", not "dvh": the height must not change every time the phone's address bar slides away, or the map redraws as you scroll. */
+.mapbox { position: relative; margin: 12px -20px 0; height: clamp(300px, 54svh, 470px); background: var(--line); overflow: hidden; }
 /* Two classes, because the map's own stylesheet loads later and would otherwise set this back to "relative". */
 .mapbox .canvas { position: absolute; inset: 0; }
 .ring { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; border: 2px solid var(--green); background: color-mix(in srgb, var(--green) 7%, transparent); pointer-events: none; }

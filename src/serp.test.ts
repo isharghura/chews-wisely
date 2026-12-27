@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { cidOf, parsePlaces, parseReviewPage } from "./serp.ts";
+
+test("search results become places with a short id", () => {
+  const places = parsePlaces({
+    local_results: [
+      {
+        title: "BUDDIES COFFEE", data_id: "0x89c2590a:0xbc7a6231", rating: 4.9, reviews: 1291, type: "Coffee shop",
+        address: "226 E 3rd St, New York, NY 10009", gps_coordinates: { latitude: 40.72, longitude: -73.98 }, thumbnail: "https://lh3.googleusercontent.com/x",
+      },
+      { title: "No id" },
+      { title: "Same again", data_id: "0x89c2590a:0xbc7a6231" },
+    ],
+  });
+  assert.equal(places.length, 1);
+  assert.equal(places[0].cid, "bc7a6231");
+  assert.equal(places[0].name, "BUDDIES COFFEE");
+  assert.equal(places[0].lat, 40.72);
+});
+
+test("a search that matches one place exactly still gives a list", () => {
+  const places = parsePlaces({ place_results: { title: "Joe's", data_id: "0x1:0xABCDEF12", type: ["Pizza restaurant"] } });
+  assert.equal(places[0].cid, "abcdef12");
+  assert.equal(places[0].type, "Pizza restaurant");
+});
+
+test("ids that aren't Google's are refused", () => {
+  assert.equal(cidOf("0x89c2590a:0xbc7a6231"), "bc7a6231");
+  assert.equal(cidOf("../../etc"), null);
+});
+
+test("review pages: words, photos, topics and the next page", () => {
+  const page = parseReviewPage({
+    topics: [{ keyword: "birria", mentions: 312, id: "/m/1" }],
+    reviews: [
+      { review_id: "a", rating: 5, iso_date: "2026-10-01T00:00:00Z", snippet: "The  birria\ntacos were \u201cunreal\u201d", images: ["https://x/1"], likes: 3, user: { name: "Ana" }, link: "https://maps/a" },
+      { review_id: "b", rating: 4 },
+      { review_id: "c", extracted_snippet: { original: "Bueno" }, user: {} },
+    ],
+    serpapi_pagination: { next_page_token: "tok" },
+  });
+  assert.equal(page.reviews.length, 2);
+  assert.equal(page.reviews[0].text, 'The birria tacos were "unreal"');
+  assert.deepEqual(page.reviews[0].images, ["https://x/1"]);
+  assert.equal(page.reviews[1].author, "A reviewer");
+  assert.deepEqual(page.topics, [{ keyword: "birria", mentions: 312 }]);
+  assert.equal(page.next, "tok");
+  assert.equal(parseReviewPage({}).next, null);
+});

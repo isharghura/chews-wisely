@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Order Envy">
+  <circle cx="32" cy="32" r="29" fill="#fffdf8" stroke="#1c1b19" stroke-width="2.6"/>
+  <circle cx="32" cy="32" r="20" fill="none" stroke="#1c1b19" stroke-opacity=".16" stroke-width="1.6"/>
+  <g stroke="#1c1b19" stroke-width="2.2" stroke-linejoin="round" fill="#fff">
+    <path d="M16.8 27.6H30.2A7 8 0 1 1 16.8 27.6Z"/>
+    <path d="M33.8 27.6H47.2A7 8 0 1 1 33.8 27.6Z"/>
+  </g>
+  <circle cx="26.8" cy="31.7" r="3.5" fill="#2e6b4a"/>
+  <circle cx="43.8" cy="31.7" r="3.5" fill="#2e6b4a"/>
+</svg>

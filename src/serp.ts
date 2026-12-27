@@ -1,0 +1,198 @@
+// Google Maps data by way of SerpApi: finding a place, and reading its reviews.
+// Everything the rest of the app needs is turned into our own shapes here, so another
+// source can replace this file without touching anything else.
+
+import { clean } from "./text.ts";
+import type { Place, Review, Topic } from "./types.ts";
+
+const SERPAPI = "https://serpapi.com/search.json";
+
+/** Where reviews come from: the key and, for local testing only, a stand-in address. */
+export type Source = { key: string | undefined; url?: string };
+
+export class SourceError extends Error {
+  code: "no_key" | "quota" | "upstream";
+  constructor(code: "no_key" | "quota" | "upstream", message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Called once for every request that counts against the monthly allowance. */
+export type Spend = () => void;
+
+type Json = Record<string, any>;
+
+async function call(source: Source, params: Record<string, string>, spend?: Spend): Promise<Json> {
+  if (!source.key) throw new SourceError("no_key", "Search isn't switched on yet.");
+  const url = new URL(source.url || SERPAPI);
+  for (const [k, v] of Object.entries({ ...params, hl: "en", api_key: source.key })) url.searchParams.set(k, v);
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: { Accept: "application/json" } });
+  } catch {
+    throw new SourceError("upstream", "Couldn't reach the review source.");
+  }
+  const body = (await res.json().catch(() => null)) as Json | null;
+  const error = typeof body?.error === "string" ? body.error : null;
+  if (error) {
+    // SerpApi reports an empty result as an error. That one is not a failure.
+    if (/hasn't returned any results/i.test(error)) return {};
+    if (res.status === 429 || /run out of searches|plan limit|throughput/i.test(error)) {
+      throw new SourceError("quota", "This month's free lookups are used up.");
+    }
+    throw new SourceError("upstream", error);
+  }
+  if (!res.ok || !body) throw new SourceError("upstream", `The review source answered ${res.status}.`);
+  spend?.();
+  return body;
+}
+
+// ---------- Places
+
+/** "0x89c2590a:0xbc7a6231" becomes "bc7a6231". */
+export function cidOf(dataId: string): string | null {
+  const m = /^0x[0-9a-f]+:0x([0-9a-f]+)$/i.exec(dataId.trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
+function place(r: Json): Place | null {
+  const dataId = typeof r.data_id === "string" ? r.data_id : "";
+  const cid = cidOf(dataId);
+  if (!cid || typeof r.title !== "string") return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    cid,
+    dataId,
+    name: r.title,
+    address: typeof r.address === "string" ? r.address : null,
+    type: typeof r.type === "string" ? r.type : Array.isArray(r.type) && typeof r.type[0] === "string" ? r.type[0] : null,
+    rating: num(r.rating),
+    reviews: num(r.reviews),
+    price: typeof r.price === "string" ? r.price : null,
+    thumbnail: typeof r.thumbnail === "string" ? r.thumbnail : null,
+    lat: num(r.gps_coordinates?.latitude),
+    lng: num(r.gps_coordinates?.longitude),
+  };
+}
+
+/** A search answers with a list, or with a single place when the name matches exactly one. */
+export function parsePlaces(json: Json): Place[] {
+  const raw: Json[] = Array.isArray(json.local_results) ? json.local_results : json.place_results ? [json.place_results] : [];
+  const seen = new Set<string>();
+  const out: Place[] = [];
+  for (const r of raw) {
+    const p = place(r);
+    if (p && !seen.has(p.cid)) {
+      seen.add(p.cid);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+export async function searchPlaces(
+  source: Source,
+  q: string,
+  near: { lat: number; lng: number } | null,
+  spend?: Spend,
+): Promise<Place[]> {
+  const params: Record<string, string> = { engine: "google_maps", type: "search", q };
+  if (near) params.ll = `@${near.lat.toFixed(4)},${near.lng.toFixed(4)},13z`;
+  return parsePlaces(await call(source, params, spend)).slice(0, 8);
+}
+
+// ---------- Reviews
+
+export type ReviewPage = { reviews: Review[]; topics: Topic[]; next: string | null };
+
+export function parseReviewPage(json: Json): ReviewPage {
+  const reviews: Review[] = [];
+  for (const r of Array.isArray(json.reviews) ? (json.reviews as Json[]) : []) {
+    const text = clean(typeof r.snippet === "string" ? r.snippet : (r.extracted_snippet?.original ?? ""));
+    if (!text) continue; // a star rating with no words tells us nothing about dishes
+    reviews.push({
+      id: String(r.review_id ?? r.link ?? `${r.user?.name}:${r.iso_date}`),
+      rating: typeof r.rating === "number" ? r.rating : null,
+      text,
+      date: typeof r.iso_date === "string" ? r.iso_date : null,
+      author: typeof r.user?.name === "string" ? r.user.name : "A reviewer",
+      link: typeof r.link === "string" ? r.link : null,
+      images: Array.isArray(r.images) ? r.images.filter((u: unknown): u is string => typeof u === "string") : [],
+      likes: typeof r.likes === "number" ? r.likes : 0,
+    });
+  }
+  const topics: Topic[] = [];
+  for (const t of Array.isArray(json.topics) ? (json.topics as Json[]) : []) {
+    if (typeof t.keyword === "string" && typeof t.mentions === "number") topics.push({ keyword: t.keyword, mentions: t.mentions });
+  }
+  const next = json.serpapi_pagination?.next_page_token;
+  return { reviews, topics, next: typeof next === "string" && next ? next : null };
+}
+
+const PAGE = 60; // the most SerpApi returns in one request
+
+async function chain(
+  source: Source,
+  dataId: string,
+  sort: "qualityScore" | "newestFirst",
+  want: number,
+  maxCalls: number,
+  spend?: Spend,
+  onPage?: (page: ReviewPage) => void,
+): Promise<ReviewPage> {
+  const all: ReviewPage = { reviews: [], topics: [], next: null };
+  let token: string | null = null;
+  for (let i = 0; i < maxCalls && all.reviews.length < want; i++) {
+    const params: Record<string, string> = { engine: "google_maps_reviews", data_id: dataId, sort_by: sort, num: String(PAGE) };
+    if (token) params.next_page_token = token;
+    let json: Json;
+    try {
+      json = await call(source, params, spend);
+    } catch (e) {
+      // Google's first page has a fixed size, and SerpApi has at times refused "num" there.
+      if (!token && e instanceof SourceError && e.code === "upstream" && /num/i.test(e.message)) {
+        delete params.num;
+        json = await call(source, params, spend);
+      } else if (all.reviews.length) {
+        break; // keep what we have
+      } else {
+        throw e;
+      }
+    }
+    const page = parseReviewPage(json);
+    all.reviews.push(...page.reviews);
+    if (page.topics.length) all.topics = page.topics;
+    onPage?.(page);
+    token = page.next;
+    if (!token) break;
+  }
+  return all;
+}
+
+/**
+ * About `want` reviews: Google's "most relevant" ones (long, detailed, well liked) and the newest,
+ * so the answer reflects both what the place is known for and how it is doing lately.
+ */
+export async function fetchReviews(
+  source: Source,
+  dataId: string,
+  want: number,
+  spend?: Spend,
+  onProgress?: (count: number) => void,
+): Promise<{ reviews: Review[]; topics: Topic[] }> {
+  let count = 0;
+  const tick = (p: ReviewPage) => onProgress?.((count += p.reviews.length));
+  const [best, newest] = await Promise.all([
+    chain(source, dataId, "qualityScore", Math.ceil(want * 0.6), 2, spend, tick),
+    chain(source, dataId, "newestFirst", Math.ceil(want * 0.4), 1, spend, tick).catch(() => ({ reviews: [], topics: [], next: null }) as ReviewPage),
+  ]);
+  const seen = new Set<string>();
+  const reviews: Review[] = [];
+  for (const r of [...best.reviews.slice(0, Math.ceil(want * 0.6)), ...newest.reviews, ...best.reviews]) {
+    if (seen.has(r.id) || reviews.length >= want) continue;
+    seen.add(r.id);
+    reviews.push(r);
+  }
+  return { reviews, topics: best.topics.length ? best.topics : newest.topics };
+}

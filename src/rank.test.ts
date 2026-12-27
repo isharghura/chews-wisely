@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildDishes, forTwo, verdict } from "./rank.ts";
+import { dishKey, findQuote, sentenceCase, sized } from "./text.ts";
+import type { Group, Review, Tagged } from "./types.ts";
+
+const NOW = Date.parse("2026-12-01");
+const review = (text: string, extra: Partial<Review> = {}): Review => ({
+  id: text.slice(0, 12), rating: 5, text, date: "2026-10-01", author: "Sam", link: null, images: [], likes: 0, ...extra,
+});
+const tag = (review: number, name: string, feel: Tagged["feel"] = "love", quote = "", course: Tagged["course"] = "main"): Tagged => ({ review, name, feel, quote, course });
+
+test("names that differ by article, plural or accent share a key", () => {
+  assert.equal(dishKey("The Birria Tacos"), dishKey("birria taco"));
+  assert.equal(dishKey("Mac & Cheese"), dishKey("mac and cheese"));
+  assert.equal(dishKey("crème brûlée"), dishKey("Creme Brulee"));
+  assert.notEqual(dishKey("birria tacos"), dishKey("birria ramen"));
+  assert.equal(dishKey("hummus"), "hummus");
+  assert.equal(dishKey("tonkotsu ramen with extra chashu"), dishKey("tonkotsu ramen"));
+});
+
+test("a quote is only used when the reviewer really wrote it", () => {
+  const text = "We waited a while. The birria tacos were crisp and the consomme was rich. Service was fine.";
+  assert.equal(findQuote(text, "the birria tacos were crisp", "birria tacos"), "The birria tacos were crisp and the consomme was rich.");
+  // A short pointer is enough: the whole sentence comes back.
+  assert.equal(findQuote(text, "consomme was rich", "birria tacos"), "The birria tacos were crisp and the consomme was rich.");
+  // Reworded by the model: fall back to the sentence that names the dish.
+  assert.equal(findQuote(text, "these tacos are incredible and crispy", "birria tacos"), "The birria tacos were crisp and the consomme was rich.");
+  // Nothing in the review about it at all.
+  assert.equal(findQuote(text, "the flan was silky", "flan"), null);
+});
+
+test("each review counts once per dish, however many spellings it uses", () => {
+  const reviews = [review("Birria tacos are great. Get the birria taco."), review("The birria tacos were good."), review("Loved the flan.")];
+  const tagged = [tag(0, "birria tacos"), tag(0, "birria taco"), tag(1, "the birria tacos", "like"), tag(2, "flan", "love", "", "dessert")];
+  const { dishes } = buildDishes(reviews, tagged, [], [], NOW);
+  assert.equal(dishes[0].name, "Birria tacos");
+  assert.equal(dishes[0].fans, 2);
+  assert.equal(dishes[0].raves, 1);
+  assert.equal(dishes[0].mentions, 2);
+  assert.equal(dishes[1].name, "Flan");
+});
+
+test("groups from the model merge names, and broad categories step aside", () => {
+  const reviews = [0, 1, 2, 3, 4].map((i) => review(`Review ${i} about tacos and al pastor.`));
+  const tagged = [tag(0, "tacos"), tag(1, "tacos"), tag(2, "tacos"), tag(3, "al pastor taco"), tag(4, "pastor tacos")];
+  const groups: Group[] = [
+    { name: "Tacos", keys: ["taco"], generic: true, course: "main" },
+    { name: "Al pastor tacos", keys: [dishKey("al pastor taco"), dishKey("pastor tacos")], generic: false, course: "main" },
+  ];
+  const { dishes } = buildDishes(reviews, tagged, groups, [], NOW);
+  assert.deepEqual(dishes.map((d) => d.name), ["Al pastor tacos"]);
+  assert.equal(dishes[0].fans, 2);
+});
+
+test("with nothing but broad categories, the category is still an answer", () => {
+  const reviews = [review("Great pizza."), review("Best pizza around.")];
+  const groups: Group[] = [{ name: "Pizza", keys: ["pizza"], generic: true, course: "main" }];
+  const { dishes } = buildDishes(reviews, [tag(0, "pizza"), tag(1, "pizza")], groups, [], NOW);
+  assert.equal(dishes[0].name, "Pizza");
+});
+
+test("a dish people warn against goes to the skip list, with the complaints as quotes", () => {
+  const reviews = [review("The calamari was rubbery."), review("Calamari was greasy and cold."), review("Calamari was fine I guess."), review("The ribs were perfect.")];
+  const tagged = [
+    tag(0, "calamari", "bad", "The calamari was rubbery", "starter"),
+    tag(1, "calamari", "bad", "Calamari was greasy and cold", "starter"),
+    tag(2, "calamari", "like", "Calamari was fine I guess", "starter"),
+    tag(3, "ribs", "love", "The ribs were perfect"),
+  ];
+  const { dishes, skip } = buildDishes(reviews, tagged, [], [], NOW);
+  assert.deepEqual(dishes.map((d) => d.name), ["Ribs"]);
+  assert.equal(skip[0].name, "Calamari");
+  assert.equal(skip[0].complaints, 2);
+  assert.ok(skip[0].quotes.every((q) => q.feel === "bad"));
+});
+
+test("recent praise outweighs old praise", () => {
+  const reviews = [review("Old burger rave.", { date: "2019-01-01" }), review("Old burger rave 2.", { date: "2019-02-01" }), review("New ramen rave."), review("New ramen rave 2.")];
+  const tagged = [tag(0, "burger"), tag(1, "burger"), tag(2, "ramen"), tag(3, "ramen")];
+  const { dishes } = buildDishes(reviews, tagged, [], [], NOW);
+  assert.equal(dishes[0].name, "Ramen");
+});
+
+test("Google's own mention counts attach to the matching dish", () => {
+  const reviews = [review("Birria tacos!"), review("Flan!")];
+  const { dishes } = buildDishes(reviews, [tag(0, "birria tacos"), tag(1, "flan")], [], [{ keyword: "birria", mentions: 312 }, { keyword: "parking", mentions: 40 }], NOW);
+  assert.deepEqual(dishes.find((d) => d.name === "Birria tacos")?.google, { keyword: "birria", mentions: 312 });
+  assert.equal(dishes.find((d) => d.name === "Flan")?.google, null);
+});
+
+test("photos come from fans, single-dish reviews first, and are never shown under two dishes", () => {
+  const reviews = [
+    review("Tacos and flan and soup.", { images: ["https://lh3.googleusercontent.com/a=w100-h100"] }),
+    review("Just the tacos.", { images: ["https://lh3.googleusercontent.com/b=w100-h100"] }),
+  ];
+  const tagged = [tag(0, "tacos"), tag(0, "flan"), tag(0, "soup"), tag(1, "tacos")];
+  const { dishes } = buildDishes(reviews, tagged, [], [], NOW);
+  const tacos = dishes.find((d) => d.name === "Tacos")!;
+  assert.equal(tacos.photos[0].url, sized("https://lh3.googleusercontent.com/b", 900));
+  const all = dishes.flatMap((d) => d.photos.map((p) => p.url));
+  assert.equal(new Set(all).size, all.length);
+});
+
+test("verdict: clear winner, close call, or too little to say", () => {
+  const dish = (fans: number, score: number) => ({ fans, score }) as never;
+  assert.equal(verdict([]), "thin");
+  assert.equal(verdict([dish(2, 2)]), "thin");
+  assert.equal(verdict([dish(10, 9), dish(4, 3)]), "clear");
+  assert.equal(verdict([dish(10, 9), dish(9, 8)]), "close");
+});
+
+test("order for two needs two solid mains, or one with something beside it", () => {
+  const d = (name: string, course: string, fans = 3) => ({ name, course, fans }) as never;
+  assert.deepEqual(forTwo([d("Ribs", "main"), d("Wings", "starter"), d("Brisket", "main"), d("Pie", "dessert")]), { start: "Wings", mains: ["Ribs", "Brisket"], finish: "Pie" });
+  assert.equal(forTwo([d("Ribs", "main")]), null);
+  assert.equal(forTwo([d("Ribs", "main"), d("Brisket", "main", 1)]), null);
+});
+
+test("a long ramble is cut around the part about the dish", () => {
+  const text = "we came on a tuesday and sat outside and the server was nice and brought water quickly and then " +
+    "we ordered a bunch of things to share between the four of us including the brisket which was smoky and so tender it fell apart and " +
+    "also some sides which were fine and then we had dessert which took a while to come out but it was worth the wait in the end";
+  const q = findQuote(text, "the brisket which was smoky", "brisket")!;
+  assert.ok(q.length <= 224, String(q.length));
+  assert.ok(q.includes("the brisket which was smoky and so tender"));
+  assert.ok(q.startsWith("…") && q.endsWith("…"));
+});
+
+test("names are shown menu-style", () => {
+  assert.equal(sentenceCase("Tonkotsu Ramen"), "Tonkotsu ramen");
+  assert.equal(sentenceCase("birria tacos"), "Birria tacos");
+  assert.equal(sentenceCase("BBQ Ribs"), "BBQ ribs");
+  assert.equal(sentenceCase("Mac & Cheese"), "Mac & cheese");
+  assert.equal(sentenceCase("TONKOTSU RAMEN"), "Tonkotsu ramen");
+  assert.equal(sentenceCase("pollo a la brasa"), "Pollo a la brasa");
+});
+
+test("Google's count goes to one dish, not every dish that shares the word", () => {
+  const reviews = [0, 1, 2].map((i) => review(`Review ${i}.`));
+  const tagged = [tag(0, "tonkotsu ramen"), tag(1, "tonkotsu ramen"), tag(2, "black garlic tonkotsu")];
+  const { dishes } = buildDishes(reviews, tagged, [], [{ keyword: "tonkotsu", mentions: 380 }], NOW);
+  assert.equal(dishes.find((d) => d.name === "Tonkotsu ramen")?.google?.mentions, 380);
+  assert.equal(dishes.find((d) => d.name === "Black garlic tonkotsu")?.google, null);
+});
+
+test("single passing mentions drop off once several dishes have real backing", () => {
+  const reviews = [0, 1, 2, 3, 4, 5, 6].map((i) => review(`Review ${i}.`));
+  const tagged = [tag(0, "ribs"), tag(1, "ribs"), tag(2, "wings"), tag(3, "wings"), tag(4, "pie"), tag(5, "pie"), tag(6, "pickles")];
+  assert.deepEqual(buildDishes(reviews, tagged, [], [], NOW).dishes.map((d) => d.name).sort(), ["Pie", "Ribs", "Wings"]);
+  // With little to go on, everything stays.
+  assert.equal(buildDishes(reviews, [tag(0, "ribs"), tag(6, "pickles")], [], [], NOW).dishes.length, 2);
+});

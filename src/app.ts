@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { analyze, type Progress } from "./analyze.ts";
+import { analyze, VERSION, type Fetched, type Progress } from "./analyze.ts";
 import { now, type Bindings } from "./env.ts";
 import { searchPlaces, SourceError } from "./serp.ts";
 import type { Ask } from "./tag.ts";
@@ -125,17 +125,37 @@ app.get("/api/search", async (c) => {
 
 // ---------- One restaurant
 
-type Stored = { place: Place | null; analysis: Analysis | null; stale: boolean };
+type Stored = {
+  place: Place | null;
+  analysis: Analysis | null;
+  /** The reviews behind it are old enough to fetch again. */
+  stale: boolean;
+  /** We still hold reviews fresh enough to count again without asking the source. */
+  kept: boolean;
+};
 
 async function load(db: D1Database, cid: string): Promise<Stored> {
-  const [p, a] = await db.batch<{ json: string; created_at?: string }>([
+  const [p, a, r] = await db.batch<{ json: string; created_at?: string; fetched_at?: string }>([
     db.prepare("SELECT json FROM places WHERE cid = ?").bind(cid),
     db.prepare("SELECT json, created_at FROM analyses WHERE cid = ?").bind(cid),
+    db.prepare("SELECT fetched_at FROM reviews WHERE cid = ?").bind(cid),
   ]);
-  const analysis = a.results[0] ? (JSON.parse(a.results[0].json) as Analysis) : null;
+  let analysis = a.results[0] ? (JSON.parse(a.results[0].json) as Analysis) : null;
   const place = p.results[0] ? (JSON.parse(p.results[0].json) as Place) : (analysis?.place ?? null);
   const stale = !!analysis && Date.now() - Date.parse(a.results[0].created_at!) > FRESH;
-  return { place, analysis, stale };
+  const kept = !!r.results[0] && Date.now() - Date.parse(r.results[0].fetched_at!) < FRESH;
+  // Counted the old way, and the reviews are still here: count again, it costs nothing.
+  if (analysis && analysis.version !== VERSION && kept) analysis = null;
+  return { place, analysis, stale, kept };
+}
+
+async function keptReviews(db: D1Database, cid: string): Promise<Fetched | null> {
+  const row = await db.prepare("SELECT json FROM reviews WHERE cid = ?").bind(cid).first<{ json: string }>();
+  try {
+    return row ? (JSON.parse(row.json) as Fetched) : null;
+  } catch {
+    return null;
+  }
 }
 
 const validCid = (s: string) => /^[0-9a-f]{6,20}$/.test(s);
@@ -143,10 +163,10 @@ const validCid = (s: string) => /^[0-9a-f]{6,20}$/.test(s);
 app.get("/api/place/:cid", async (c) => {
   const cid = c.req.param("cid");
   if (!validCid(cid)) return fail(c, 404, "unknown_place", "Can't find that place.");
-  const { place, analysis, stale } = await load(c.env.DB, cid);
+  const { place, analysis, stale, kept } = await load(c.env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
   const running = !analysis && !!(await c.env.DB.prepare("SELECT 1 FROM running WHERE cid = ? AND started_at > ?").bind(cid, Date.now() - 120_000).first());
-  return c.json({ place, analysis, stale, running, canRead: !!c.env.SERPAPI_KEY });
+  return c.json({ place, analysis, stale, running, canRead: kept || !!c.env.SERPAPI_KEY });
 });
 
 function askWith(env: Bindings, model: string): Ask {
@@ -171,17 +191,21 @@ app.post("/api/place/:cid/read", async (c) => {
   const cid = c.req.param("cid");
   if (!validCid(cid)) return fail(c, 404, "unknown_place", "Can't find that place.");
   const env = c.env;
-  const { place, analysis, stale } = await load(env.DB, cid);
+  const { place, analysis, stale, kept } = await load(env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
   if (analysis && !stale) return c.json({ done: true, analysis });
 
-  if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
+  // Reviews we already hold can be counted again for free. Only a fresh fetch is rationed.
+  const saved = kept && !stale ? await keptReviews(env.DB, cid) : null;
   const who = await visitor(c);
-  if ((await used(env.DB, `read:${today()}`, who)) >= DAILY_LOOKUPS) {
-    return fail(c, 429, "slow_down", `You can have ${DAILY_LOOKUPS} new places read a day. Places already read are always open.`);
-  }
-  if ((await callsLeft(env)) < CALLS_PER_LOOKUP) {
-    return fail(c, 429, "budget", "This month's free lookups are used up. Places already read still work.");
+  if (!saved) {
+    if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
+    if ((await used(env.DB, `read:${today()}`, who)) >= DAILY_LOOKUPS) {
+      return fail(c, 429, "slow_down", `You can have ${DAILY_LOOKUPS} new places read a day. Places already read are always open.`);
+    }
+    if ((await callsLeft(env)) < CALLS_PER_LOOKUP) {
+      return fail(c, 429, "budget", "This month's free lookups are used up. Places already read still work.");
+    }
   }
 
   // Only one read of a place at a time. A second visitor waits for the first one's result.
@@ -202,12 +226,15 @@ app.post("/api/place/:cid/read", async (c) => {
   let spent = 0;
   const job = (async () => {
     try {
-      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model }, (p: Progress) => send(p));
+      const keep = (f: Fetched) =>
+        env.DB.prepare("INSERT OR REPLACE INTO reviews (cid, json, fetched_at) VALUES (?, ?, ?)").bind(cid, JSON.stringify(f), now()).run().then(() => {});
+      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep }, (p: Progress) => send(p));
       await env.DB.batch([
         env.DB.prepare("INSERT OR REPLACE INTO analyses (cid, json, top_dish, created_at) VALUES (?, ?, ?, ?)").bind(
           cid, JSON.stringify(result), result.dishes[0]?.name ?? null, result.createdAt,
         ),
-        env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, 1) ON CONFLICT (bucket, who) DO UPDATE SET n = n + 1").bind(`read:${today()}`, who),
+        // Only a fresh fetch counts against the visitor's day.
+        env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, ?) ON CONFLICT (bucket, who) DO UPDATE SET n = n + excluded.n").bind(`read:${today()}`, who, saved ? 0 : 1),
       ]);
       send({ done: true, analysis: result });
     } catch (e) {

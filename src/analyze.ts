@@ -12,15 +12,30 @@ export type Progress =
 
 export const REVIEWS_WANTED = 100;
 
+/** Goes up whenever the counting changes enough that places already read should be counted again. */
+export const VERSION = 2;
+
+export type Fetched = { reviews: Review[]; topics: Topic[] };
+
 export async function analyze(
   place: Place,
-  deps: { source: Source; ask: Ask; spend?: Spend; model: string; now?: number },
+  deps: {
+    source: Source; ask: Ask; spend?: Spend; model: string; now?: number;
+    /** Reviews from an earlier read. With these, the review source isn't asked again. */
+    saved?: Fetched | null;
+    /** Called with freshly fetched reviews, so they can be kept. */
+    keep?: (fetched: Fetched) => Promise<void>;
+  },
   onProgress?: (p: Progress) => void,
 ): Promise<Analysis> {
-  const { reviews, topics } = await fetchReviews(deps.source, place.dataId, REVIEWS_WANTED, deps.spend, (count) =>
-    onProgress?.({ stage: "reviews", count }),
-  );
-  return rankReviews(place, reviews, topics, deps, onProgress);
+  let fetched = deps.saved ?? null;
+  if (!fetched) {
+    fetched = await fetchReviews(deps.source, place.dataId, REVIEWS_WANTED, deps.spend, (count) =>
+      onProgress?.({ stage: "reviews", count }),
+    );
+    if (fetched.reviews.length) await deps.keep?.(fetched).catch(() => {});
+  }
+  return rankReviews(place, fetched.reviews, fetched.topics, deps, onProgress);
 }
 
 /** Everything after the reviews are in hand. Separate so it can run on saved reviews. */
@@ -51,7 +66,7 @@ export async function rankReviews(
   const taken = new Set(dishes.flatMap((d) => d.photos.map((p) => p.url)));
   const dates = reviews.map((r) => r.date).filter((d): d is string => !!d).sort();
   return {
-    version: 1,
+    version: VERSION,
     place,
     reviewsRead: read,
     newest: dates.at(-1) ?? null,

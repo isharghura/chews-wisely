@@ -246,6 +246,8 @@ function placeHead(place, extra) {
       place.rating ? h("span", null, (place.type || place.address ? " · " : "") + `${place.rating} on Google` + (place.reviews ? ` (${plural(place.reviews, "review")})` : "")) : null,
       maps && h("span", null, " · ", h("a", { href: maps, target: "_blank", rel: "noopener" }, "Map")),
     ),
+    // Hours go stale, but a closure is worth knowing before you set out.
+    /\b(temporarily|permanently) closed\b/i.test(place.open ?? "") && h("p", { class: "flag" }, `Google lists this place as ${place.open.toLowerCase()}.`),
     extra,
   );
 }

@@ -78,7 +78,6 @@ test("the whole read, with a stand-in for the model", async () => {
   assert.equal(a.dishes[0].quotes[0].author.startsWith("P"), true);
   assert.equal(a.verdict, "clear");
   assert.deepEqual(a.tips.map((t) => t.text), ["Bring cash", "Expect a line on weekends"]);
-  assert.deepEqual(a.forTwo, { start: null, mains: ["Birria tacos"], finish: "Flan" });
 });
 
 const few: Review[] = ["The birria tacos were crisp.", "Birria tacos again, so good.", "The flan was silky."].map((text, i) => ({

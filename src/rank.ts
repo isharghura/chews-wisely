@@ -3,7 +3,7 @@
 
 import type { Head } from "./family.ts";
 import { dishKey, findQuote, latinShare, PRAISE, sentenceCase, sized, words } from "./text.ts";
-import type { Course, Dish, Feel, ForTwo, Group, Photo, Quote, Review, Tagged, Topic, Verdict } from "./types.ts";
+import type { Course, Dish, Extra, Feel, Group, Photo, Quote, Review, Tagged, Topic, Verdict } from "./types.ts";
 
 const YEAR = 365 * 86_400_000;
 
@@ -60,6 +60,39 @@ function matchTopic(keys: string[], names: string[], topics: Topic[]): Topic | n
 
 type Say = { review: number; feel: Feel; quote: string; course: Course; name: string };
 
+// ---------- Praised, but not an answer
+// "Get the sushi" at a sushi bar tells you nothing, and garlic sauce is not dinner. These still get
+// counted and shown. They just can't be the pick while a real dish has a few people behind it.
+
+// What goes on a dish. Matched on the last word: "garlic sauce", "house dressing".
+const SAUCES = new Set(["sauce", "dressing", "mayo", "mayonnaise", "aioli", "ketchup", "syrup", "gravy", "vinaigrette", "seasoning", "butter", "jam", "toum", "tahini"]);
+// What you drink. Also the last word: "oreo milkshake", "thai iced tea".
+const DRINKS = new Set([
+  "coffee", "tea", "latte", "cappuccino", "espresso", "americano", "macchiato", "mocha", "cortado", "chai", "matcha", "beer", "lager", "ale", "ipa",
+  "wine", "sake", "soju", "cocktail", "margarita", "mojito", "martini", "sangria", "mimosa", "spritz", "juice", "soda", "lemonade", "smoothie",
+  "milkshake", "shake", "lassi", "boba", "kombucha", "water", "cola", "coke",
+]);
+// Where the drinks are the point, so a drink can be the pick. "Sushi bar" and "salad bar" are not bars.
+const DRINKS_PLACE = /\b(coffee|cafe|espresso|tea|bubble|boba|juice|smoothie|pub|gastropub|brewery|brewpub|taproom|winery|cocktail|beer|wine|sake|izakaya|lounge|distillery|(?<!(sushi|salad|snack|oyster|dessert|noodle|burger|raw) )bar)\b/;
+// One word that names an ingredient or a whole shelf of the menu, wherever you are.
+const ANYWHERE = new Set([
+  "chicken", "beef", "pork", "lamb", "fish", "shrimp", "prawn", "tofu", "paneer", "egg", "cheese", "veggy", "veggie", "vegetable",
+  "rice", "bread", "noodle", "salad", "soup", "sandwich", "pasta", "curry", "roll", "sushi",
+]);
+
+/** Why this can't be the pick, or null when it can. `place` is what the restaurant calls itself. */
+export function extraOf(d: { name: string; course: Course }, place?: { name: string; type?: string | null } | null): Extra | null {
+  const key = dishKey(d.name).split(" ").filter(Boolean);
+  if (!key.length) return null;
+  const last = key.at(-1)!;
+  // The name of the place and what kind of place it is: "sushi" at Hoshi & Sushi, a sushi restaurant.
+  const house = new Set(place ? dishKey(`${place.name} ${place.type ?? ""}`).split(" ") : []);
+  if ((key.length === 1 && ANYWHERE.has(last)) || key.every((w) => house.has(w))) return "general";
+  if (SAUCES.has(last)) return "sauce";
+  if (d.course === "drink" || DRINKS.has(last)) return place && DRINKS_PLACE.test(words(`${place.type ?? ""} ${place.name}`).join(" ")) ? null : "drink";
+  return d.course === "side" ? "side" : null;
+}
+
 export function buildDishes(
   reviews: Review[],
   tagged: Tagged[],
@@ -67,6 +100,7 @@ export function buildDishes(
   topics: Topic[],
   now: number,
   heads: Head[] = [],
+  place: { name: string; type?: string | null } | null = null,
 ): { dishes: Dish[]; skip: Dish[] } {
   const byKey = namesByKey(tagged);
 
@@ -210,9 +244,19 @@ export function buildDishes(
     // Complaints first here: this list is about what went wrong.
     .map((d) => ({ ...d, quotes: d.quotes.filter((q) => q.feel === "bad" || q.feel === "mixed").sort((a, b) => RANK_OF[b.feel] - RANK_OF[a.feel]) }));
 
+  // The same ten as ever, but real dishes go ahead of the sides, sauces, drinks and "the sushi".
+  // Only when a real dish has three people behind it: one mention shouldn't unseat what forty praised.
+  const top = good.slice(0, 10);
+  for (const d of top) {
+    const extra = extraOf(d, place);
+    if (extra) d.extra = extra;
+  }
+  const real = top.filter((d) => !d.extra);
+  const ordered = real[0] && backers(real[0]) >= 3 ? [...real, ...top.filter((d) => d.extra)] : top;
+
   // The top pick shouldn't hand its photos to the dishes below it.
   const used = new Set<string>();
-  const dishes = good.slice(0, 10).map((d) => {
+  const dishes = ordered.map((d) => {
     const photos = d.photos.filter((p) => !used.has(p.url));
     photos.forEach((p) => used.add(p.url));
     return { ...d, quotes: d.quotes.filter((q) => q.feel !== "bad").slice(0, 5), photos };
@@ -221,22 +265,11 @@ export function buildDishes(
 }
 
 export function verdict(dishes: Dish[]): Verdict {
-  const [first, second] = dishes;
+  // A pick is weighed against the other dishes, not against the fries.
+  const [first, second] = dishes[0]?.extra ? dishes : dishes.filter((d) => !d.extra);
   if (!first || first.fans + (first.general?.fans ?? 0) < 3) return "thin";
   if (!second) return "clear";
   return first.score >= second.score * 1.4 && first.fans > second.fans ? "clear" : "close";
-}
-
-/** A sensible order for two: something to start, two different mains, maybe a dessert. */
-export function forTwo(dishes: Dish[]): ForTwo | null {
-  const solid = dishes.filter((d) => d.fans >= 2);
-  // A sauce or a side is not half of dinner. "Other" only stands in when nothing is tagged as a main.
-  const real = solid.filter((d) => d.course === "main");
-  const mains = (real.length ? real : solid.filter((d) => d.course === "other")).slice(0, 2).map((d) => d.name);
-  const start = solid.find((d) => d.course === "starter" || d.course === "side")?.name ?? null;
-  const finish = solid.find((d) => d.course === "dessert")?.name ?? null;
-  if (mains.length < 2 && !(mains.length === 1 && (start || finish))) return null;
-  return { start, mains, finish };
 }
 
 /** Reviewer photos for when a dish has none of its own. */

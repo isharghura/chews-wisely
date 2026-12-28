@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildDishes, forTwo, specific, verdict } from "./rank.ts";
+import { buildDishes, extraOf, specific, verdict } from "./rank.ts";
 import { dishKey, findQuote, latinShare, sentenceCase, sized } from "./text.ts";
 import type { Group, Review, Tagged } from "./types.ts";
 
@@ -119,11 +119,54 @@ test("verdict: clear winner, close call, or too little to say", () => {
   assert.equal(verdict([dish(10, 9), dish(9, 8)]), "close");
 });
 
-test("order for two needs two solid mains, or one with something beside it", () => {
-  const d = (name: string, course: string, fans = 3) => ({ name, course, fans }) as never;
-  assert.deepEqual(forTwo([d("Ribs", "main"), d("Wings", "starter"), d("Brisket", "main"), d("Pie", "dessert")]), { start: "Wings", mains: ["Ribs", "Brisket"], finish: "Pie" });
-  assert.equal(forTwo([d("Ribs", "main")]), null);
-  assert.equal(forTwo([d("Ribs", "main"), d("Brisket", "main", 1)]), null);
+test("verdict weighs the pick against other dishes, not against the sides", () => {
+  const dish = (fans: number, score: number, extra?: string) => ({ fans, score, extra }) as never;
+  // The fries are close behind, but nothing else on the menu is.
+  assert.equal(verdict([dish(10, 9), dish(4, 3), dish(9, 8, "side")]), "clear");
+  // No real dish to pick: then it is weighed against whatever comes next.
+  assert.equal(verdict([dish(10, 9, "general"), dish(9, 8)]), "close");
+});
+
+test("a name that isn't an answer: the whole kitchen, a sauce, a drink, a side", () => {
+  const sushi = { name: "Hoshi & Sushi Asian Cuisine", type: "Sushi restaurant" };
+  const diner = { name: "Elgin Street Diner", type: "Diner" };
+  const is = (name: string, course: string, place: { name: string; type: string } | null = diner) => extraOf({ name, course: course as never }, place);
+  // What the place is, or is called, tells you nothing as a pick.
+  assert.equal(is("Sushi", "main", sushi), "general");
+  assert.equal(is("Hoshi dragon", "main", sushi), null, "a house special carries the name, and is still a dish");
+  assert.equal(is("Shawarma", "main", { name: "Shawarma Palace", type: "Lebanese restaurant" }), "general");
+  // A bare ingredient is not a dish anywhere.
+  assert.equal(is("Shrimp", "main"), "general");
+  assert.equal(is("Butter chicken", "main"), null);
+  assert.equal(is("Garlic sauce", "other"), "sauce");
+  assert.equal(is("Oreo milkshake", "drink"), "drink");
+  assert.equal(is("Thai iced tea", "other"), "drink", "the name says drink even when nobody tagged it as one");
+  assert.equal(is("Coffee cake", "dessert"), null);
+  // Where drinks are the point, one can be the pick. But "coffee" at a coffee shop is still the whole kitchen.
+  assert.equal(is("Flat white latte", "drink", { name: "Bridgehead", type: "Coffee shop" }), null);
+  assert.equal(is("Coffee", "drink", { name: "Bridgehead", type: "Coffee shop" }), "general");
+  assert.equal(is("Sake", "drink", { name: "Umi", type: "Sushi bar" }), "drink", "a sushi bar is not a bar");
+  assert.equal(is("Fries", "side"), "side");
+  assert.equal(is("Poutine", "main"), null);
+});
+
+test("the pick is a dish you can order, and what stepped aside is still counted", () => {
+  const sushi = { name: "Hoshi & Sushi Asian Cuisine", type: "Sushi restaurant" };
+  const reviews = Array.from({ length: 9 }, () => review("x"));
+  const tagged = [
+    ...[0, 1, 2, 3, 4, 5].map((i) => tag(i, "sushi")),
+    ...[0, 1, 2].map((i) => tag(i, "geisha roll")),
+    ...[3, 4].map((i) => tag(i, "crispy tuna")),
+    ...[5, 6, 7, 8].map((i) => tag(i, "garlic sauce")),
+  ];
+  const { dishes } = buildDishes(reviews, tagged, [], [], NOW, [], sushi);
+  assert.deepEqual(dishes.map((d) => [d.name, d.extra ?? null]), [["Geisha roll", null], ["Crispy tuna", null], ["Sushi", "general"], ["Garlic sauce", "sauce"]]);
+  assert.equal(dishes.find((d) => d.name === "Sushi")!.fans, 6);
+
+  // With nobody much behind any one dish, the order is left alone: a thin pick is worse than a vague one.
+  const thin = buildDishes(reviews, [...[0, 1, 2, 3].map((i) => tag(i, "sushi")), tag(4, "geisha roll"), tag(5, "geisha roll")], [], [], NOW, [], sushi);
+  assert.deepEqual(thin.dishes.map((d) => d.name), ["Sushi", "Geisha roll"]);
+  assert.equal(thin.dishes[0].extra, "general");
 });
 
 test("a long ramble is cut around the part about the dish", () => {

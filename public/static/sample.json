@@ -254,14 +254,6 @@
       "count": 4
     }
   ],
-  "forTwo": {
-    "start": "Elote",
-    "mains": [
-      "Birria tacos",
-      "Al pastor tacos"
-    ],
-    "finish": "Churros"
-  },
   "photos": [],
   "createdAt": "2026-12-26T00:00:00Z",
   "model": "sample",

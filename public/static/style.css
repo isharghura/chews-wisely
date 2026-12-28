@@ -129,10 +129,25 @@ section > .label { margin-bottom: 6px; }
 .sorting { margin-top: 6px; color: var(--soft); }
 .sorting select { height: 40px; margin-left: 4px; padding: 0 34px 0 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-weight: 600; color: var(--ink); -webkit-appearance: none; appearance: none; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238a857b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
 .hint { color: var(--soft); font-size: 14px; margin-bottom: 4px; }
+
+/* My diet: a line you can open, with a tick list inside. */
+.diet { margin-top: 12px; color: var(--soft); }
+.diet summary { display: inline-block; min-height: 40px; padding: 9px 0; cursor: pointer; list-style: none; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
+.diet summary::-webkit-details-marker { display: none; }
+.diet summary b { color: var(--ink); font-weight: 600; }
+.diet .choices { display: grid; grid-template-columns: 1fr 1fr; margin-top: 2px; border-top: 1px solid var(--line); }
+.diet label { display: flex; align-items: center; gap: 10px; min-height: 46px; border-bottom: 1px solid var(--line); color: var(--ink); cursor: pointer; }
+.diet input { width: 20px; height: 20px; flex: none; accent-color: var(--green); }
+.fit { margin-top: 6px; color: var(--soft); }
+.fit.yes, .fitnote.yes { color: var(--green); }
+.fitnote { display: block; margin-top: 2px; color: var(--soft); font-size: 13.5px; font-weight: 400; }
+.rank li.off .name, .rank li.off .stat, .rank li.off .peek, .rank li.off .pos { opacity: 0.45; }
+.rank li.off img { opacity: 0.45; filter: grayscale(1); }
+.said { margin-top: 12px; color: var(--soft); }
 .fine { margin-top: 10px; color: var(--soft); font-size: 13.5px; text-wrap: pretty; }
 .look + .fine { text-align: center; }
 .look { display: block; width: 100%; height: 52px; border: 0; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
-.sorting + div section:first-child { margin-top: 16px; }
+.sorting ~ div section:first-child { margin-top: 14px; }
 .maplibregl-ctrl-attrib { font: 11px/1.4 var(--sans); }
 
 /* ---------- A restaurant */

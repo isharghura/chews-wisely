@@ -1,11 +1,12 @@
 // One restaurant, start to finish: read reviews, tag them, count, rank.
 
+import { dietTalk, noteDiets } from "./diet.ts";
 import { families } from "./family.ts";
 import { buildDishes, forTwo, namesByKey, placePhotos, specific, verdict } from "./rank.ts";
 import { fetchReviews, type Source, type Spend } from "./serp.ts";
 import { groupTips, tagReviews, writeWhy, type Ask } from "./tag.ts";
 import { dishKey } from "./text.ts";
-import type { Analysis, Place, Review, Tagged, Topic } from "./types.ts";
+import type { Analysis, Dish, Place, Review, Tagged, Topic } from "./types.ts";
 
 export type Progress =
   | { stage: "reviews"; count: number }
@@ -15,7 +16,7 @@ export type Progress =
 export const REVIEWS_WANTED = 100;
 
 /** Goes up whenever the counting changes enough that places already read should be counted again. */
-export const VERSION = 4;
+export const VERSION = 5;
 
 /** Goes up when the prompt that tags reviews changes, so tags from the old prompt aren't reused. */
 export const TAGS_VERSION = 1;
@@ -45,6 +46,8 @@ export async function analyze(
     keep?: (fetched: Fetched, fresh: boolean) => Promise<void>;
     /** "Why" lines from the last count, by dish key, so a recount doesn't ask for them again. */
     whys?: Record<string, string>;
+    /** Diet notes from the last count, by dish key, for the same reason. */
+    fits?: Record<string, Dish["fits"]>;
   },
   onProgress?: (p: Progress) => void,
 ): Promise<Analysis> {
@@ -78,6 +81,7 @@ export async function rankReviews(
     tags?: Tags | null;
     onTags?: (tags: Tags) => Promise<void> | void;
     whys?: Record<string, string>;
+    fits?: Record<string, Dish["fits"]>;
   },
   onProgress?: (p: Progress) => void,
 ): Promise<Analysis> {
@@ -117,6 +121,11 @@ export async function rankReviews(
   const { dishes, skip } = buildDishes(reviews, votes, groups, topics, now, heads);
   for (const d of dishes) d.why = deps.whys?.[dishKey(d.name)] ?? d.why;
   await writeWhy(deps.ask, place, dishes);
+  for (const d of [...dishes, ...skip]) {
+    const kept = deps.fits?.[dishKey(d.name)];
+    if (kept) d.fits = { ...kept };
+  }
+  const noted = await noteDiets(deps.ask, place, [...dishes, ...skip], reviews);
 
   const taken = new Set(dishes.flatMap((d) => d.photos.map((p) => p.url)));
   const dates = reviews.map((r) => r.date).filter((d): d is string => !!d).sort();
@@ -131,6 +140,8 @@ export async function rankReviews(
     skip,
     tips: tipList,
     forTwo: forTwo(dishes),
+    diets: noted ? "model" : "names",
+    dietTalk: dietTalk(reviews),
     photos: placePhotos(reviews, taken),
     createdAt: new Date(now).toISOString(),
     model: deps.model,

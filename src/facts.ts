@@ -1,6 +1,7 @@
 // What reviewers answered when Google asked about their visit: scores for food, service and
 // atmosphere, what they spent, how loud it was, how long they waited. Counted here, no model involved.
 
+import { fromName, type Fits } from "./diet.ts";
 import type { Analysis, Review } from "./types.ts";
 
 export type Score = { avg: number; n: number };
@@ -169,13 +170,13 @@ export function factsOf(reviews: Review[]): Facts {
 }
 
 /** Goes up when the summary's shape changes. Old ones are rebuilt from what is already saved. */
-export const SUMMARY_VERSION = 3;
+export const SUMMARY_VERSION = 4;
 
 export type Summary = {
   v: number;
   /** Reviews read for the dish counts. */
   read: number;
-  dishes: { name: string; backers: number; score: number; photo: string | null }[];
+  dishes: { name: string; backers: number; score: number; photo: string | null; fits?: Fits }[];
   facts: Facts;
 };
 
@@ -183,7 +184,8 @@ export function summarize(analysis: Analysis, reviews: Review[]): Summary {
   return {
     v: SUMMARY_VERSION,
     read: analysis.reviewsRead,
-    dishes: analysis.dishes.slice(0, 3).map((d) => ({ name: d.name, backers: d.fans + (d.general?.fans ?? 0), score: d.score, photo: d.photos[0]?.url ?? null })),
+    // Three would do for the list of best dishes. Eight, so a diet can still find one that fits.
+    dishes: analysis.dishes.slice(0, 8).map((d) => ({ name: d.name, backers: d.fans + (d.general?.fans ?? 0), score: d.score, photo: d.photos[0]?.url ?? null, fits: d.fits ?? fromName(d.name) })),
     facts: factsOf(reviews),
   };
 }

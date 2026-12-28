@@ -86,6 +86,70 @@ function remember(place, topDish) {
   store.set("cw:recent", mine.slice(0, 6));
 }
 
+// ---------- My diet
+
+const DIETS = [
+  { id: "vegetarian", talk: "vegetarian food", name: "Vegetarian", yes: "Usually vegetarian", no: "Not vegetarian", unsure: "Can't tell if it's vegetarian" },
+  { id: "vegan", talk: "vegan food", name: "Vegan", yes: "Usually vegan", no: "Not vegan", unsure: "Can't tell if it's vegan" },
+  { id: "pescatarian", talk: "eating pescatarian", name: "Pescatarian", yes: "No meat", no: "Has meat", unsure: "Can't tell if it has meat" },
+  { id: "halal", talk: "halal", name: "Halal", yes: "Should be halal", no: "Not halal", unsure: "Can't tell if it's halal" },
+  { id: "gluten", talk: "gluten", name: "Gluten-free", yes: "Usually gluten-free", no: "Has gluten", unsure: "Can't tell about gluten" },
+  { id: "dairy", talk: "dairy", name: "Dairy-free", yes: "Usually dairy-free", no: "Has dairy", unsure: "Can't tell about dairy" },
+  { id: "nuts", talk: "nut allergies", name: "No nuts", yes: "Usually no nuts", no: "Has nuts", unsure: "Can't tell about nuts" },
+  { id: "pork", talk: "not eating pork", name: "No pork", yes: "No pork", no: "Has pork", unsure: "Can't tell about pork" },
+];
+const myDiet = () => {
+  const ids = store.get("cw:diet", []);
+  return DIETS.filter((d) => Array.isArray(ids) && ids.includes(d.id));
+};
+const dietWords = (diets) => diets.map((d) => d.name.toLowerCase()).join(", ");
+const notes = (list) => list.map((text, i) => (i ? lowerFirst(text) : text)).join(", ");
+
+/** How a dish sits with the diets that are on: "y" fits them all, "n" breaks one, "?" we can't tell. */
+function fitOf(dish, diets) {
+  const fits = dish.fits ?? {};
+  const broken = diets.filter((d) => fits[d.id] === "n");
+  if (broken.length) return { state: "n", note: notes(broken.slice(0, 3).map((d) => d.no)) + (broken.length > 3 ? ", and more" : "") };
+  const open = diets.filter((d) => fits[d.id] !== "y");
+  // One open question gets a sentence. Several get a short list, or the line runs off the page.
+  if (open.length) return { state: "?", note: open.length === 1 ? open[0].unsure : `Can't tell: ${dietWords(open)}` };
+  return { state: "y", note: diets.length > 2 ? "Fits your diet, the way it's usually made" : notes(diets.map((d) => d.yes)) };
+}
+
+/** The first dish that fits, or failing that the first we can't rule out. */
+function bestFit(dishes, diets) {
+  const all = dishes.map((d) => fitOf(d, diets));
+  let i = all.findIndex((f) => f.state === "y");
+  if (i < 0) i = all.findIndex((f) => f.state === "?");
+  return i < 0 ? null : { dish: dishes[i], index: i, fit: all[i], fitting: all.filter((f) => f.state === "y").length };
+}
+
+const DIET_WARNING = "Diet notes come from dish names and how these dishes are usually made, not from this kitchen. With an allergy, always ask the staff.";
+
+let dietOpen = false; // keeps the list open while you tick more than one
+
+function dietPicker(onChange) {
+  const mine = myDiet();
+  const box = h("details", { class: "diet", open: dietOpen },
+    h("summary", null, "My diet: ", h("b", null, mine.length ? dietWords(mine) : "none set")),
+    h("div", { class: "choices" }, DIETS.map((d) =>
+      h("label", null,
+        h("input", { type: "checkbox", checked: mine.includes(d), onchange: (e) => {
+          const ids = new Set(myDiet().map((x) => x.id));
+          if (e.target.checked) ids.add(d.id);
+          else ids.delete(d.id);
+          store.set("cw:diet", [...ids]);
+          dietOpen = true;
+          onChange();
+        } }),
+        d.name,
+      ))),
+    h("p", { class: "fine" }, "Kept on this device, nowhere else. With a diet on, dishes that don't fit are greyed out and the pick becomes the best one that does."),
+  );
+  box.addEventListener("toggle", () => (dietOpen = box.open));
+  return box;
+}
+
 const slugOf = (place) =>
   `${place.name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "place"}-${place.cid}`;
 
@@ -99,6 +163,7 @@ function paint(...kids) {
 let view = 0; // bumps on every navigation, so a slow answer never paints over a newer page
 
 function go(url, replace = false) {
+  dietOpen = false;
   history[replace ? "replaceState" : "pushState"]({}, "", url);
   route();
   scrollTo(0, 0);
@@ -183,6 +248,7 @@ async function showHome(q) {
     ),
     form,
     !q && h("a", { class: "nearby", href: "/near", "data-link": true }, "Places near me"),
+    !q && dietPicker(() => showHome(q)),
     under, results,
   );
 
@@ -268,6 +334,9 @@ const SORTS = [
   { id: "food", name: "Best food", hint: "How reviewers scored the food itself, apart from the service.", needs: (p) => p.food !== null, by: (a, b) => b.food - a.food, lead: (p) => (p.food !== null ? `Food ${p.food.toFixed(1)}` : null) },
   { id: "value", name: "Best value", hint: "Good food for less than is usual around here.", needs: (p) => p.value !== null, by: (a, b) => b.value - a.value, lead: (p) => (p.value !== null ? [p.spend, usuals(p)].filter(Boolean).join(", ") : null) },
   { id: "dishes", name: "Best dishes", hint: "The dishes reviewers praise most, across every place read here.", needs: (p) => p.dishes.length > 0 },
+  // Only offered when a diet is set. Ranks places by their most praised dish that fits it.
+  { id: "diet", name: "Best for my diet", diet: true, needs: (p) => !!p.fed, by: (a, b) => (b.fed.fit.state === "y") - (a.fed.fit.state === "y") || b.fed.dish.backers - a.fed.dish.backers,
+    lead: (p) => (p.fed ? `${p.fed.dish.name}${p.fed.fit.state === "y" ? (p.fed.fitting > 1 ? `, and ${p.fed.fitting - 1} more that fit` : "") : " (can't tell)"}` : null) },
 ];
 
 /** Reads one place start to finish without showing its page. Resolves to { ok } or { ok: false, out, message }. */
@@ -334,7 +403,8 @@ async function showNear() {
     // nothing saved
   }
   let ring = RINGS.find((r) => r.minutes === back?.ring) ?? RINGS[0];
-  let sort = SORTS.find((s) => s.id === back?.sort) ?? SORTS[0];
+  let diets = myDiet();
+  let sort = SORTS.find((s) => s.id === back?.sort && (!s.diet || diets.length)) ?? SORTS[0];
   let shown = null; // the last answer from the server, so changing the order doesn't ask again
 
   const canvas = h("div", { class: "canvas" });
@@ -347,10 +417,23 @@ async function showNear() {
     sort = SORTS.find((s) => s.id === order.value) ?? SORTS[0];
     remember();
     if (shown) draw(shown);
-  } }, SORTS.map((s) => h("option", { value: s.id, selected: s === sort }, s.name)));
+  } });
+  const options = () => order.replaceChildren(...SORTS.filter((s) => !s.diet || diets.length).map((s) => h("option", { value: s.id, selected: s === sort }, s.name)));
+  options();
   const sorting = h("p", { class: "sorting" }, "Sorted by ", order);
+  // Changing the diet re-ranks what's already on screen. Nothing is asked again.
+  const dietBox = h("div");
+  const drawDiet = () => dietBox.replaceChildren(dietPicker(() => {
+    diets = myDiet();
+    if (sort.diet && !diets.length) sort = SORTS[0];
+    options();
+    drawDiet();
+    remember();
+    if (shown) draw(shown);
+  }));
+  drawDiet();
   const results = h("div", { "aria-live": "polite" }, h("p", { class: "note" }, "Opening the map…"));
-  paint(h("header", { class: "top" }, brand()), box, reach, sorting, results);
+  paint(h("header", { class: "top" }, brand()), box, reach, sorting, dietBox, results);
 
   const first = back ?? (await firstSpot());
   let lib;
@@ -486,13 +569,18 @@ async function showNear() {
 
   /** The list in the chosen order. Orders that depend on a place having been read say how many have been. */
   function listing(places, data) {
+    // What each read place can feed you, if a diet is on.
+    for (const p of places) p.fed = diets.length && p.dishes.length ? bestFit(p.dishes, diets) : null;
     const pick = sort.only ? places.filter(sort.only) : places;
     const have = sort.needs ? pick.filter(sort.needs) : pick;
     const rest = sort.needs ? pick.filter((p) => !sort.needs(p)).sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0)) : [];
     const out = [];
 
     if (sort.id === "dishes") {
-      const dishes = have.flatMap((p) => p.dishes.map((d) => ({ ...d, place: p }))).sort((a, b) => b.score - a.score).slice(0, 12);
+      // With a diet on, dishes that don't fit drop out, and the ones we can't tell about say so.
+      // No more than three from any one place, or a single busy kitchen fills the list.
+      const dishes = have.flatMap((p) => p.dishes.map((d) => ({ ...d, place: p, fit: diets.length ? fitOf(d, diets) : null })).filter((d) => d.fit?.state !== "n").slice(0, 3))
+        .sort((a, b) => (b.fit?.state === "y") - (a.fit?.state === "y") || b.score - a.score).slice(0, 12);
       if (dishes.length) {
         const list = h("ul", { class: "places" }, dishes.map((d) =>
           h("li", null,
@@ -501,15 +589,17 @@ async function showNear() {
               h("div", { class: "txt" },
                 h("div", { class: "name" }, d.name),
                 h("div", { class: "where" }, `${d.place.name} · ${n(d.backers)} of ${n(d.read)} reviews`),
+                d.fit && h("div", { class: `fitnote ${d.fit.state === "y" ? "yes" : ""}` }, d.fit.note),
               ),
               h("span", { class: "walk" }, `${d.place.walk} min`),
             ),
           )));
         list.querySelectorAll("img").forEach((i) => i.classList.add("thumb"));
-        out.push(h("section", null, h("p", { class: "hint" }, sort.hint), list));
+        out.push(h("section", null, h("p", { class: "hint" }, sort.hint, diets.length ? ` Only ones that could suit a ${dietWords(diets)} diet.` : ""), list));
       }
     } else if (have.length) {
-      out.push(h("section", null, sort.hint && h("p", { class: "hint" }, sort.hint), placeList([...have].sort(sort.by), sort.lead)));
+      const hint = sort.diet ? `Places by their most praised dish that suits a ${dietWords(diets)} diet.` : sort.hint;
+      out.push(h("section", null, hint && h("p", { class: "hint" }, hint), placeList([...have].sort(sort.by), sort.lead), sort.diet && h("p", { class: "fine" }, DIET_WARNING)));
     } else if (sort.none) {
       out.push(h("p", { class: "note" }, sort.none));
     }
@@ -519,7 +609,11 @@ async function showNear() {
       const batch = unread.slice(0, 5);
       out.push(
         h("p", { class: "note" },
-          have.length ? `${n(have.length)} of the ${n(pick.length)} places here ${have.length === 1 ? "has" : "have"} been read.` : "None of the places here have been read yet, so there's nothing to rank.",
+          sort.diet ? (() => {
+            const readHere = pick.filter((p) => p.read).length;
+            return readHere ? `${n(have.length)} of the ${plural(readHere, "place")} read here ${have.length === 1 ? "has" : "have"} something for you.` : "None of the places here have been read yet, so there's nothing to rank.";
+          })()
+          : have.length ? `${n(have.length)} of the ${n(pick.length)} places here ${have.length === 1 ? "has" : "have"} been read.` : "None of the places here have been read yet, so there's nothing to rank.",
           sort.id === "value" && !data.usual && have.length === 0 && places.some((p) => p.read) ? " Value needs three read places nearby to know what's usual." : "",
         ),
       );
@@ -845,10 +939,13 @@ function googleLine(d) {
   return h("p", { class: "google" }, `\u201c${d.google.keyword}\u201d comes up in ${plural(d.google.mentions, "Google review")} overall.`);
 }
 
-function pick(a) {
-  const [top, second] = a.dishes;
+function pick(a, best = null) {
+  const [first, second] = a.dishes;
+  const top = best?.dish ?? first;
   const verdict =
-    a.verdict === "clear" ? [h("b", null, "Clear winner."), second ? " Nothing else comes close." : ""]
+    // Moved up by a diet: say where it really stands, and what everyone else orders.
+    best && best.index > 0 ? [h("b", null, best.fit.state === "y" ? "The best fit for you." : "Your best bet."), ` Number ${best.index + 1} overall. Most people get the ${lowerFirst(first.name)}.`]
+    : a.verdict === "clear" ? [h("b", null, "Clear winner."), second ? " Nothing else comes close." : ""]
     : a.verdict === "close" ? [h("b", null, "Close call"), ` with the ${lowerFirst(second.name)}.`]
     : [h("b", null, "A soft pick."), " Few reviews here name dishes, so take it lightly."];
   const [hero, ...rest] = top.photos;
@@ -856,6 +953,7 @@ function pick(a) {
     h("p", { class: "label" }, "Get the"),
     h("h2", null, top.name),
     h("p", { class: "verdict" }, verdict),
+    best && h("p", { class: `fit ${best.fit.state === "y" ? "yes" : ""}` }, best.fit.state === "y" ? `${best.fit.note}.` : `${best.fit.note}. Ask before you order.`),
     hero && h("button", { class: "shot", type: "button", "aria-label": `Photo from a review that mentions ${top.name}`, onclick: () => openViewer(top.photos, 0) }, img(hero.url, 1000, ".shot")),
     h("div", { class: "count" }, h("div", { class: "n" }, n(backers(top))), praise(top, a.reviewsRead)),
     googleLine(top),
@@ -866,9 +964,9 @@ function pick(a) {
   );
 }
 
-function rankRow(d, i, a) {
+function rankRow(d, pos, a, fit = null) {
   const most = a.dishes[0].fans || 1;
-  const li = h("li");
+  const li = h("li", { class: fit?.state === "n" ? "off" : null });
   const more = h("div", { class: "more", hidden: true });
   const row = h("button", { class: "row", type: "button", "aria-expanded": "false", onclick: () => {
     const open = more.hidden;
@@ -886,9 +984,10 @@ function rankRow(d, i, a) {
     li.classList.toggle("open", open);
     row.setAttribute("aria-expanded", String(open));
   } },
-    h("span", { class: "pos" }, i + 2),
+    h("span", { class: "pos" }, pos),
     h("span", { class: "txt" },
       h("span", { class: "name" }, d.name),
+      fit && h("span", { class: `fitnote ${fit.state === "y" ? "yes" : ""}` }, fit.note),
       h("span", { class: "stat" }, h("b", null, n(d.fans)), h("span", { class: "meter", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(6, (d.fans / most) * 100)}%` })), d.fans === 1 ? "praises it" : "praise it"),
       d.quotes[0] && h("span", { class: "peek" }, `\u201c${d.quotes[0].text}\u201d`),
     ),
@@ -992,14 +1091,40 @@ function showAnalysis(a, canRefresh = false, more = null) {
     ? h("span", null, " These reviews were read a while ago. ", h("button", { type: "button", onclick: () => read(place, false, view) }, "Read them again"), ".")
     : null;
 
+  // With a diet on, the pick is the best dish that fits it, and the rest say how they sit.
+  const diets = myDiet();
+  const best = diets.length && top ? bestFit(a.dishes, diets) : null;
+  const shown = best?.dish ?? top;
+  const others = a.dishes.map((d, i) => ({ d, pos: i + 1 })).filter((x) => x.d !== shown);
+  const fitsTwo = !diets.length || (a.forTwo && [a.forTwo.start, ...a.forTwo.mains, a.forTwo.finish].filter(Boolean).every((name) => {
+    const d = a.dishes.find((x) => x.name === name);
+    return d && fitOf(d, diets).state !== "n";
+  }));
+  const talk = diets.map((d) => ({ d, said: a.dietTalk?.[d.id] })).filter((x) => x.said);
+
   paint(
     topBar(place, a),
     placeHead(place, a.sample ? h("p", { class: "flag" }, "This is a made-up restaurant, here to show what a real answer looks like. Real ones come with reviewers' photos.") : null),
+    top && dietPicker(() => showAnalysis(a, canRefresh, more)),
+    diets.length > 0 && top && !best && h("p", { class: "note" }, h("strong", null, `Nothing reviewers talk about here fits ${diets.length > 1 ? "your diet" : `a ${dietWords(diets)} diet`}. `), "This is what everyone else orders."),
     top
-      ? pick(a)
+      ? pick(a, best)
       : h("p", { class: "note" }, h("strong", null, "No clear dish here. "), `We read ${plural(a.reviewsRead, "review")} and people mostly talk about the place, not what they ate.`),
-    a.dishes.length > 1 && h("section", null, h("h2", { class: "label" }, "Then, in order"), h("ol", { class: "rank" }, a.dishes.slice(1).map((d, i) => rankRow(d, i, a)))),
-    a.forTwo && h("section", null, h("h2", { class: "label" }, "Order for two"), h("p", { class: "two" }, forTwo(a.forTwo))),
+    others.length > 0 && h("section", null,
+      h("h2", { class: "label" }, best?.index > 0 ? "Everything else, in order" : "Then, in order"),
+      h("ol", { class: "rank" }, others.map(({ d, pos }) => rankRow(d, pos, a, diets.length ? fitOf(d, diets) : null))),
+      diets.length > 0 && h("p", { class: "fine" }, DIET_WARNING, a.diets === "names" || !a.diets ? " For this place they go by the names alone so far, which is why so many read as can't tell." : ""),
+    ),
+    diets.length > 0 && top && h("section", null,
+      h("h2", { class: "label" }, "What reviewers say"),
+      talk.length
+        ? talk.map(({ d, said }) => [
+            h("p", { class: "said" }, `${plural(said.n, "review")} ${said.n === 1 ? "brings" : "bring"} up ${d.talk}.`),
+            said.quotes.length > 0 && h("ul", { class: "quotes" }, said.quotes.map((q) => h("li", null, h("blockquote", null, `\u201c${q}\u201d`)))),
+          ])
+        : h("p", { class: "said" }, `None of the ${n(a.reviewsRead)} reviews read here ${diets.length > 1 ? "bring up any of your diets" : `bring up ${diets[0].talk}`}.`),
+    ),
+    a.forTwo && fitsTwo && h("section", null, h("h2", { class: "label" }, "Order for two"), h("p", { class: "two" }, forTwo(a.forTwo))),
     a.skip.length > 0 && h("section", { class: "bad" }, h("h2", { class: "label" }, "Skip"),
       h("ul", { class: "skip" }, a.skip.map((d) =>
         h("li", null,

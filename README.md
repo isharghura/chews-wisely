@@ -22,6 +22,8 @@ The map is [MapLibre](https://maplibre.org) with [OpenFreeMap](https://openfreem
 
 Google asks reviewers a few questions about their visit: scores for food, service and atmosphere, what they spent, how loud it was, how long they waited. Each restaurant's page adds those up under "The place", along with today's hours and whether you need to book. Price is also shown in "usuals", a unit I made up: one usual is what a meal for one typically costs at the places read nearby, so 0.7 is cheap for the area and 1.8 is a splurge, in any city or currency.
 
+You can also set a diet (vegetarian, vegan, pescatarian, halal, gluten-free, dairy-free, no nuts, no pork). It's kept on your phone, there's no account. With one on, the pick becomes the most praised dish that fits, the ones that don't fit are greyed out, and the map can rank places by what they've got for you. The notes come from two places: the dish's name (code in `src/diet.ts`, which only ever rules a dish out) and one question to the AI about how each dish is normally made.
+
 ## Running your own
 
 The public site runs entirely on free tiers, which means it can only read so many new restaurants: about 80 a month (SerpApi's free plan) and roughly a dozen a day (Cloudflare's free AI allowance, which resets at midnight UTC). If it's run out, or you'd just like your own, it takes about ten minutes. You need Node 24, a free Cloudflare account and a free SerpApi key.
@@ -64,6 +66,8 @@ If you're changing how the reading or ranking works, you don't have to burn real
 The counts are from a sample of about 100 reviews, not every review a place has. The page says so.
 
 The AI sometimes misreads a review or calls the same dish two different things. That's why the quotes are always shown next to the numbers, so you can judge for yourself.
+
+The diet notes are a guess. Nobody here has seen the kitchen, a "usually vegetarian" dish can still be fried in the same oil as the chicken, and "halal" for meat only shows up when reviewers say the place is. If you have an allergy, ask the staff. Every page with a diet on says the same thing.
 
 The map only lists the 20 or so restaurants Google shows first for a spot. If yours is missing, type its name.
 

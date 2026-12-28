@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { adjusted, factsOf, inUsuals, spendOf, usualOf, valueOf, type Spend } from "./facts.ts";
-import { localNow, openAt, stretches } from "./hours.ts";
+import { busyAt, localNow, openAt, peak, stretches } from "./hours.ts";
 import type { Review } from "./types.ts";
 
 const review = (details: Record<string, string | number>): Review => ({ id: Math.random().toString(36), rating: 5, text: "x", date: null, author: "A", link: null, images: [], likes: 0, details });
@@ -86,4 +86,13 @@ test("the time where the visitor is", () => {
   assert.deepEqual(localNow("Asia/Tokyo", at), { day: 1, minute: 10 * 60 + 30 });
   assert.equal(localNow("Not/AZone", at), null);
   assert.equal(localNow(undefined, at), null);
+});
+
+test("how busy a place is at an hour, and when it peaks", () => {
+  const busy: Record<string, [number, number][]> = { friday: [[18, 62], [19, 100]], saturday: [[12, 40]] };
+  assert.equal(busyAt(busy, 5, 19 * 60 + 20), 100);
+  assert.equal(busyAt(busy, 5, 9 * 60), null);
+  assert.equal(busyAt(undefined, 5, 600), null);
+  assert.deepEqual(peak(busy), { day: "friday", hour: 19 });
+  assert.equal(peak({}), null);
 });

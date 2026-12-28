@@ -2,12 +2,12 @@ import { Hono, type Context } from "hono";
 import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./analyze.ts";
 import { now, type Bindings } from "./env.ts";
 import { adjusted, inUsuals, summarize, SUMMARY_VERSION, usualOf, valueOf, type Summary, type Usual } from "./facts.ts";
-import { localNow, openAt } from "./hours.ts";
+import { busyAt, dayName, localNow, openAt, peak } from "./hours.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
-import { placesAround, searchPlaces, SourceError } from "./serp.ts";
+import { placeDetails, placesAround, searchPlaces, SourceError } from "./serp.ts";
 import { OutForToday, outForToday, type Ask } from "./tag.ts";
 import { clean, dishKey, fold, slug } from "./text.ts";
-import type { Analysis, Place } from "./types.ts";
+import type { Analysis, Details, Place } from "./types.ts";
 
 const app = new Hono<{ Bindings: Bindings }>();
 type C = Context<{ Bindings: Bindings }>;
@@ -208,17 +208,20 @@ async function known(db: D1Database, at: Spot, ring: Ring, clock: { day: number;
   const b = box(at, ring.metres);
   const { results } = await db
     .prepare(
-      "SELECT p.json, a.top_dish, a.cid AS read, a.summary FROM places p LEFT JOIN analyses a ON a.cid = p.cid WHERE p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ? AND p.seen_at > ? AND (p.listed = 1 OR a.cid IS NOT NULL) LIMIT 400",
+      "SELECT p.json, json_extract(p.details, '$.hours') AS hours, a.top_dish, a.cid AS read, a.summary FROM places p LEFT JOIN analyses a ON a.cid = p.cid WHERE p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ? AND p.seen_at > ? AND (p.listed = 1 OR a.cid IS NOT NULL) LIMIT 400",
     )
     .bind(b.south, b.north, b.west, b.east, new Date(Date.now() - KNOWN_FOR).toISOString())
-    .all<{ json: string; top_dish: string | null; read: string | null; summary: string | null }>();
+    .all<{ json: string; hours: string | null; top_dish: string | null; read: string | null; summary: string | null }>();
 
   const inside = [];
   for (const r of results) {
     const p = JSON.parse(r.json) as Place;
     if (p.lat === null || p.lng === null || /permanently closed/i.test(p.open ?? "")) continue;
     const m = metres(at, { lat: p.lat, lng: p.lng });
-    if (m <= ring.metres) inside.push({ p, m, row: r });
+    if (m > ring.metres) continue;
+    // The place's own page has fuller hours than a search result does.
+    if (r.hours) p.hours = JSON.parse(r.hours);
+    inside.push({ p, m, row: r });
   }
   inside.sort((x, y) => x.m - y.m).splice(40);
 
@@ -336,11 +339,13 @@ type Stored = {
   kept: boolean;
   /** The last count, when it was done the old way. Its "why" lines are still good. */
   previous: Analysis | null;
+  /** Google's own details for the place, if they have been fetched. */
+  details: Details | null;
 };
 
 async function load(db: D1Database, cid: string): Promise<Stored> {
-  const [p, a, r] = await db.batch<{ json: string; created_at?: string; fetched_at?: string }>([
-    db.prepare("SELECT json FROM places WHERE cid = ?").bind(cid),
+  const [p, a, r] = await db.batch<{ json: string; details?: string | null; created_at?: string; fetched_at?: string }>([
+    db.prepare("SELECT json, details FROM places WHERE cid = ?").bind(cid),
     db.prepare("SELECT json, created_at FROM analyses WHERE cid = ?").bind(cid),
     db.prepare("SELECT fetched_at FROM reviews WHERE cid = ?").bind(cid),
   ]);
@@ -354,7 +359,13 @@ async function load(db: D1Database, cid: string): Promise<Stored> {
     previous = analysis;
     analysis = null;
   }
-  return { place, analysis, stale, kept, previous };
+  let details: Details | null = null;
+  try {
+    details = p.results[0]?.details ? (JSON.parse(p.results[0].details) as Details) : null;
+  } catch {
+    // unreadable: it will be fetched again
+  }
+  return { place, analysis, stale, kept, previous, details };
 }
 
 async function keptReviews(db: D1Database, cid: string): Promise<Fetched | null> {
@@ -371,14 +382,62 @@ const validCid = (s: string) => /^[0-9a-f]{6,20}$/.test(s);
 app.get("/api/place/:cid", async (c) => {
   const cid = c.req.param("cid");
   if (!validCid(cid)) return fail(c, 404, "unknown_place", "Can't find that place.");
-  const { place, analysis, stale, kept } = await load(c.env.DB, cid);
+  const { place, analysis, stale, kept, previous, details } = await load(c.env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
   const running = !analysis && !!(await c.env.DB.prepare("SELECT 1 FROM running WHERE cid = ? AND started_at > ?").bind(cid, Date.now() - 120_000).first());
-  return c.json({ place, analysis, stale, running, canRead: kept || !!c.env.SERPAPI_KEY, ...(analysis ? await about(c.env.DB, place) : {}) });
+  // A place read before details existed gets them the first time its page is opened.
+  const full = analysis || previous ? await withDetails(c, place, details) : details;
+  return c.json({ place, analysis, stale, running, canRead: kept || !!c.env.SERPAPI_KEY, ...(analysis ? await about(c, place, full) : {}) });
 });
 
-/** What goes beside a read on the place's page: reviewers' answers, and its price against the usual around it. */
-async function about(db: D1Database, place: Place, fresh?: Summary) {
+/**
+ * Google's own details for a place, fetched if we don't have them or they are a month old. One request,
+ * and only while there are plenty left: reading reviews matters more than this does.
+ */
+async function withDetails(c: C, place: Place, have: Details | null): Promise<Details | null> {
+  if (have && Date.now() - Date.parse(have.at) < FRESH) return have;
+  const env = c.env;
+  if (!env.SERPAPI_KEY || (await callsLeft(env)) <= KEEP_FOR_READS) return have;
+  let spent = 0;
+  try {
+    const got = await placeDetails(source(env), place.cid, now(), () => spent++);
+    if (!got) return have;
+    await env.DB.prepare("UPDATE places SET details = ? WHERE cid = ?").bind(JSON.stringify(got), place.cid).run();
+    return got;
+  } catch (e) {
+    console.error("details", place.cid, e);
+    return have;
+  } finally {
+    c.executionCtx.waitUntil(bump(env.DB, `source:${month()}`, "all", spent));
+  }
+}
+
+const labelsOf = (d: Details | null) => Object.values(d?.about ?? {}).flat();
+
+/** The parts of Google's details the page shows, worked out for the visitor's own clock. */
+function fromGoogle(c: C, place: Place, d: Details | null) {
+  if (!d) return null;
+  const labels = labelsOf(d);
+  const clock = localNow((c.req.raw as Request & { cf?: { timezone?: string } }).cf?.timezone);
+  const hours = d.hours ?? place.hours;
+  const today = clock ? d.busy?.[dayName(clock.day)] ?? null : null;
+  const top = peak(d.busy);
+  // Google's flag for a place that has shut for now beats its usual hours.
+  const shut = /\b(temporarily|permanently) closed\b/i.test(place.open ?? "");
+  return {
+    dogs: labels.find((l) => /\bdogs?\b|\bpets?\b/i.test(l)) ?? null,
+    outdoor: labels.some((l) => /outdoor seating|patio|rooftop/i.test(l)),
+    diets: labels.filter((l) => /vegan|vegetarian|halal|kosher|gluten/i.test(l)).slice(0, 6),
+    price: d.price,
+    open: shut ? false : clock ? openAt(hours, clock.day, clock.minute) : null,
+    hoursToday: !shut && clock && hours ? (Object.entries(hours).find(([k]) => k.toLowerCase() === dayName(clock.day))?.[1] ?? null) : null,
+    busy: d.busy ? { now: clock ? busyAt(d.busy, clock.day, clock.minute) : null, hour: clock ? Math.floor(clock.minute / 60) : null, today, peak: top } : null,
+  };
+}
+
+/** What goes beside a read on the place's page: reviewers' answers, Google's details, and its price against the usual around it. */
+async function about(c: C, place: Place, details: Details | null, fresh?: Summary) {
+  const db = c.env.DB;
   let summary = fresh ?? null;
   if (!summary) {
     const row = await db.prepare("SELECT summary FROM analyses WHERE cid = ?").bind(place.cid).first<{ summary: string | null }>();
@@ -386,7 +445,7 @@ async function about(db: D1Database, place: Place, fresh?: Summary) {
   }
   const at = spot(place.lat, place.lng);
   const usual = at ? await usualAround(db, at) : null;
-  return { facts: summary?.facts ?? null, usual, usuals: inUsuals(summary?.facts.spend, usual) };
+  return { facts: summary?.facts ?? null, usual, usuals: inUsuals(summary?.facts.spend, usual), google: fromGoogle(c, place, details), spot: place.lat !== null && place.lng !== null ? { lat: place.lat, lng: place.lng } : null };
 }
 
 function askWith(env: Bindings, model: string): Ask {
@@ -440,9 +499,9 @@ app.post("/api/place/:cid/read", async (c) => {
   const cid = c.req.param("cid");
   if (!validCid(cid)) return fail(c, 404, "unknown_place", "Can't find that place.");
   const env = c.env;
-  const { place, analysis, stale, kept, previous } = await load(env.DB, cid);
+  const { place, analysis, stale, kept, previous, details } = await load(env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
-  if (analysis && !stale) return c.json({ done: true, analysis, ...(await about(env.DB, place)) });
+  if (analysis && !stale) return c.json({ done: true, analysis, ...(await about(c, place, details)) });
 
   // Reviews we already hold can be counted again for free. Only a fresh fetch is rationed.
   const saved = kept && !stale ? await keptReviews(env.DB, cid) : null;
@@ -487,6 +546,8 @@ app.post("/api/place/:cid/read", async (c) => {
         ).run().then(() => {});
       const whys: Record<string, string> = {};
       if (saved) for (const d of previous?.dishes ?? []) if (d.why) whys[dishKey(d.name)] = d.why;
+      // Google's own details for the place, fetched alongside. The read doesn't wait on it failing.
+      const detailed = withDetails(c, place, details).catch(() => details);
       const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep, whys }, (p: Progress) => send(p));
       const summary = summarize(result, held?.reviews ?? []);
       await env.DB.batch([
@@ -496,7 +557,7 @@ app.post("/api/place/:cid/read", async (c) => {
         // Only a fresh fetch counts against the visitor's day.
         env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, ?) ON CONFLICT (bucket, who) DO UPDATE SET n = n + excluded.n").bind(`read:${today()}`, who, saved ? 0 : 1),
       ]);
-      send({ done: true, analysis: result, ...(await about(env.DB, place, summary).catch(() => ({}))) });
+      send({ done: true, analysis: result, ...(await about(c, place, await detailed, summary).catch(() => ({}))) });
     } catch (e) {
       console.error("read", cid, e);
       if (e instanceof OutForToday) {

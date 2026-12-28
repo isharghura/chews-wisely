@@ -261,13 +261,13 @@ const AROUND_THE_WORLD = 40_075_016.686; // metres, at the equator
 // The ways to order what's inside the ring. `needs` says the order only means something for places that have been read.
 const usuals = (p) => (p.usuals ? `${p.usuals} ${p.usuals === 1 ? "usual" : "usuals"}` : null);
 const SORTS = [
-  { id: "closest", name: "Closest", label: "Nearest first", by: (a, b) => a.metres - b.metres },
-  { id: "overall", name: "Best overall", label: "Best overall: stars, weighed by how many people gave them", by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0) },
-  { id: "reviewed", name: "Most reviewed", label: "Most reviewed", by: (a, b) => (b.reviews ?? 0) - (a.reviews ?? 0) },
-  { id: "gems", name: "Hidden gems", label: "Hidden gems: 4.5 stars or better, and not many reviews yet", only: (p) => p.gem, by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0), none: "No hidden gems inside the ring. Try a longer walk." },
-  { id: "food", name: "Best food", label: "Best food: how reviewers scored the food itself", needs: (p) => p.food !== null, by: (a, b) => b.food - a.food, lead: (p) => (p.food !== null ? `Food ${p.food.toFixed(1)}` : null) },
-  { id: "value", name: "Best value", label: "Best value: good food for less than is usual around here", needs: (p) => p.value !== null, by: (a, b) => b.value - a.value, lead: (p) => (p.value !== null ? [p.spend, usuals(p)].filter(Boolean).join(", ") : null) },
-  { id: "dishes", name: "Best dishes", label: "Best dishes", needs: (p) => p.dishes.length > 0 },
+  { id: "closest", name: "Closest", by: (a, b) => a.metres - b.metres },
+  { id: "overall", name: "Best overall", hint: "Stars, weighed by how many people gave them.", by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0) },
+  { id: "reviewed", name: "Most reviewed", by: (a, b) => (b.reviews ?? 0) - (a.reviews ?? 0) },
+  { id: "gems", name: "Hidden gems", hint: "4.5 stars or better, and not many reviews yet.", only: (p) => p.gem, by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0), none: "No hidden gems inside the ring. Try a longer walk." },
+  { id: "food", name: "Best food", hint: "How reviewers scored the food itself, apart from the service.", needs: (p) => p.food !== null, by: (a, b) => b.food - a.food, lead: (p) => (p.food !== null ? `Food ${p.food.toFixed(1)}` : null) },
+  { id: "value", name: "Best value", hint: "Good food for less than is usual around here.", needs: (p) => p.value !== null, by: (a, b) => b.value - a.value, lead: (p) => (p.value !== null ? [p.spend, usuals(p)].filter(Boolean).join(", ") : null) },
+  { id: "dishes", name: "Best dishes", hint: "The dishes reviewers praise most, across every place read here.", needs: (p) => p.dishes.length > 0 },
 ];
 
 /** Reads one place start to finish without showing its page. Resolves to { ok } or { ok: false, out, message }. */
@@ -506,10 +506,10 @@ async function showNear() {
             ),
           )));
         list.querySelectorAll("img").forEach((i) => i.classList.add("thumb"));
-        out.push(h("section", null, h("h2", { class: "label" }, `Best dishes within a ${ring.minutes} minute walk`), list));
+        out.push(h("section", null, h("p", { class: "hint" }, sort.hint), list));
       }
     } else if (have.length) {
-      out.push(h("section", null, h("h2", { class: "label" }, sort.label), placeList([...have].sort(sort.by), sort.lead)));
+      out.push(h("section", null, sort.hint && h("p", { class: "hint" }, sort.hint), placeList([...have].sort(sort.by), sort.lead)));
     } else if (sort.none) {
       out.push(h("p", { class: "note" }, sort.none));
     }
@@ -649,6 +649,7 @@ function placeHead(place, extra) {
       [place.type, place.address].filter(Boolean).join(" · "),
       place.rating ? h("span", null, (place.type || place.address ? " · " : "") + stars(place) + (place.reviews ? ` (${plural(place.reviews, "review")})` : "")) : null,
       maps && h("span", null, " · ", h("a", { href: maps, target: "_blank", rel: "noopener" }, "Map")),
+      place.address && h("span", null, " · ", h("a", { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${place.name}, ${place.address}`)}`, target: "_blank", rel: "noopener" }, "Directions")),
     ),
     // Hours go stale, but a closure is worth knowing before you set out.
     /\b(temporarily|permanently) closed\b/i.test(place.open ?? "") && h("p", { class: "flag" }, `Google lists this place as ${place.open.toLowerCase()}.`),
@@ -909,28 +910,76 @@ function forTwo(t) {
   return text[0].toUpperCase() + text.slice(1) + ".";
 }
 
-/** What reviewers told Google about their visit: scores, what they spent, how loud it was. */
-function thePlace(more) {
+/** Straight-line metres between two points. */
+function metresBetween(a, b) {
+  const rad = Math.PI / 180;
+  const x = (b.lng - a.lng) * rad * Math.cos(((a.lat + b.lat) / 2) * rad);
+  const y = (b.lat - a.lat) * rad;
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
+
+/**
+ * Rough times from the pin you left on the map. Streets aren't straight, so the distance is padded:
+ * walking at 80 m a minute, driving at city speed with two minutes to park.
+ */
+function gettingThere(place) {
+  let pin = null;
+  try {
+    pin = JSON.parse(sessionStorage.getItem("cw:near"));
+  } catch {
+    // no map visit this session
+  }
+  if (!pin || typeof pin.lat !== "number" || typeof place?.lat !== "number") return null;
+  const m = metresBetween(pin, place);
+  if (m > 30000) return null;
+  const walk = Math.max(1, Math.round((m * 1.3) / 80));
+  const drive = Math.round((m * 1.4) / 400) + 2;
+  if (walk <= 12) return `About a ${walk} minute walk`;
+  return walk <= 45 ? `About a ${walk} minute walk, or ${drive} by car` : `About ${drive} minutes by car`;
+}
+
+/** What reviewers told Google about their visit, and what Google itself lists: scores, price, how busy, dogs. */
+function thePlace(more, place) {
   const f = more?.facts;
   if (!f) return null;
   const scores = [["Food", f.food], ["Service", f.service], ["Atmosphere", f.atmosphere]].filter(([, s]) => s);
   const of = (m) => h("span", null, `${n(m.n)} of ${n(m.of)}`);
+  const g = more.google;
+  const onGoogle = () => h("span", null, "Google");
+  const clock = (hour) => `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`;
+  const busyWords = (score) => (score >= 75 ? "As busy as it gets" : score >= 50 ? "Busy" : score >= 25 ? "A little busy" : "Quiet");
+  const far = gettingThere(more.spot ?? place);
+  const asked = scores.length > 0 || !!(f.spend || f.noise || f.wait || f.parking || f.meal);
   const rows = [
+    far && ["How far", `${far} from your pin`, null],
+    g?.hoursToday && ["Today", `${g.open === false ? "Closed right now. " : g.open ? "Open now. " : ""}${g.hoursToday}`, null],
     f.spend && ["Price", `${f.spend.label} a head${more.usuals ? `, ${more.usuals} ${more.usuals === 1 ? "usual" : "usuals"}` : ""}`, h("span", null, plural(f.spend.n, "answer"))],
+    g?.busy?.now != null && g.open !== false && ["Right now", `Usually ${busyWords(g.busy.now).toLowerCase()}`, onGoogle()],
+    g?.busy?.peak && ["Busiest", `${g.busy.peak.day[0].toUpperCase()}${g.busy.peak.day.slice(1)}s around ${clock(g.busy.peak.hour)}`, onGoogle()],
     f.noise && ["Noise", f.noise.answer, of(f.noise)],
     f.wait && ["Wait", f.wait.answer, of(f.wait)],
+    // Google lists dogs when they're allowed. When it lists nothing, that isn't a no.
+    g && ["Dogs", g.dogs ?? "Google doesn't say", g.dogs ? onGoogle() : null],
+    g?.outdoor ? ["Outside", "Outdoor seating", onGoogle()] : f.patio >= 2 && ["Outside", "Outdoor seating", h("span", null, `${n(f.patio)} mention it`)],
+    g?.diets.length > 0 && ["Diets", g.diets.join(", "), onGoogle()],
     f.parking && ["Parking", f.parking.answer, of(f.parking)],
     f.meal && ["Mostly", f.meal.answer, of(f.meal)],
-    f.patio >= 2 && ["Patio", "Outdoor seating", h("span", null, `${n(f.patio)} mention it`)],
   ].filter(Boolean);
   if (!scores.length && !rows.length) return null;
   const u = more.usual;
+  // Today, hour by hour: a row of bars, the current hour marked.
+  const bars = g?.busy?.today?.length > 3 && h("div", { class: "busy", role: "img", "aria-label": "How busy it usually is today, hour by hour" },
+    g.busy.today.map(([hour, score]) => h("i", { class: hour === g.busy.hour ? "now" : null, style: `height:${Math.max(4, score)}%`, title: `${clock(hour)}: ${busyWords(score).toLowerCase()}` })),
+  );
   return h("section", null,
     h("h2", { class: "label" }, "The place"),
     scores.length > 0 && h("div", { class: "scores" }, scores.map(([name, s]) => h("div", null, h("b", null, s.avg.toFixed(1)), name))),
     rows.length > 0 && h("dl", { class: "facts" }, rows.map(([k, v, count]) => [h("dt", null, k), h("dd", null, v, count)])),
-    h("p", { class: "fine" },
-      "From what reviewers answered when Google asked about their visit.",
+    bars,
+    bars && h("p", { class: "fine" }, `How busy it usually is today, ${clock(g.busy.today[0][0])} to ${clock(g.busy.today.at(-1)[0])}.`),
+    (asked || far) && h("p", { class: "fine" },
+      asked ? "Counts are from what reviewers answered when Google asked about their visit." : "",
+      far ? " Times are a guess from the distance. Directions, up top, has the real route." : "",
       more.usuals && u ? ` One usual is what a meal for one typically costs within ${u.km ?? 2} km of here: about ${u.currency}${n(Math.round(u.amount))}, going by ${plural(u.places, "place")} read so far.` : "",
     ),
   );
@@ -966,7 +1015,7 @@ function showAnalysis(a, canRefresh = false, more = null) {
     a.tips.length > 0 && h("section", null, h("h2", { class: "label" }, "Know before you go"),
       h("ul", { class: "tips" }, a.tips.map((t) => h("li", null, t.text, t.count > 1 && h("span", null, plural(t.count, "review"))))),
     ),
-    thePlace(more),
+    thePlace(more, place),
     !top && a.photos.length > 0 && h("section", null, h("h2", { class: "label" }, "From reviewers"), photoStrip(a.photos, place.name)),
     h("p", { class: "method" },
       `Based on ${plural(a.reviewsRead, "Google review")}, the most relevant and the newest`,

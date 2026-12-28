@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { adjusted, factsOf, inUsuals, spendOf, usualOf, valueOf, type Spend } from "./facts.ts";
-import { localNow, openAt, stretches } from "./hours.ts";
+import { localNow, openAt, stretches, zoneAt } from "./hours.ts";
 import type { Review } from "./types.ts";
 
 const review = (details: Record<string, string | number>): Review => ({ id: Math.random().toString(36), rating: 5, text: "x", date: null, author: "A", link: null, images: [], likes: 0, details });
@@ -92,6 +92,21 @@ test("opening hours as Google writes them", () => {
   assert.equal(openAt(hours, 6, 3 * 60), false);
   assert.equal(openAt(hours, 3, 12 * 60), null, "no hours for Wednesday: say nothing");
   assert.equal(openAt(null, 2, 600), null);
+});
+
+test("a restaurant keeps the time of the town it's in, not the visitor's", () => {
+  assert.equal(zoneAt(45.4149, -75.6881), "America/Toronto"); // Elgin Street, Ottawa
+  assert.equal(zoneAt(25.8327, -80.1201), "America/New_York"); // Collins Ave, Miami Beach
+  assert.equal(zoneAt(49.2827, -123.1207), "America/Vancouver");
+  assert.equal(zoneAt(35.6595, 139.7005), "Asia/Tokyo");
+  // Nine in the evening in Vancouver is midnight in Miami: a place there that shuts at ten is shut.
+  const at = new Date("2026-12-29T05:00:00Z");
+  const miami = localNow(zoneAt(25.8327, -80.1201)!, at)!;
+  assert.deepEqual(miami, { day: 2, minute: 0 });
+  assert.equal(openAt({ monday: "12–10 PM", tuesday: "12–10 PM" }, miami.day, miami.minute), false);
+  // No spot, or nonsense for one: nothing to go on.
+  assert.equal(zoneAt(null, null), null);
+  assert.equal(zoneAt(200, 500), null);
 });
 
 test("the time where the visitor is", () => {

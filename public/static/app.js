@@ -827,7 +827,7 @@ const clockText = (m) => {
   return `${hr % 12 || 12}${t % 60 ? `:${String(t % 60).padStart(2, "0")}` : ""} ${hr < 12 ? "AM" : "PM"}`;
 };
 
-/** "Open until 10 PM" or "Closed, opens 5 PM", from today's hours and the visitor's own clock. */
+/** "Open until 10 PM" or "Closed, opens 5 PM", from today's hours and the time at the restaurant. */
 function openState(hours) {
   if (!hours) return null;
   if (!hours.spans) return hours.open == null ? null : { open: hours.open, text: hours.open ? "Open now" : "Closed right now" };

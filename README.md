@@ -20,7 +20,7 @@ Once a place has been read it's saved for 30 days, so the next person gets it in
 
 The map is [MapLibre](https://maplibre.org) with [OpenFreeMap](https://openfreemap.org) tiles, so there's no map key to set up. You move the map under a pin, pick how far you'd walk (5, 10 or 20 minutes), and it lists the restaurants inside the ring. You can sort them: closest, best overall (stars, but a 4.9 from a dozen people doesn't beat a 4.7 from thousands), most reviewed, hidden gems, best food, best value, or just the best dishes around. Where you are isn't stored. When it asks Google what's around, it sends a grid point near the pin, not the pin itself.
 
-Google asks reviewers a few questions about their visit: scores for food, service and atmosphere, what they spent, how loud it was, how long they waited. Each restaurant's page adds those up under "The place", next to what Google lists for the place itself: today's hours, how busy it usually gets hour by hour, whether dogs are allowed and whether there's seating outside. Price is also shown in "usuals", a unit I made up: one usual is what a meal for one typically costs at the places read nearby, so 0.7 is cheap for the area and 1.8 is a splurge, in any city or currency.
+Google asks reviewers a few questions about their visit: scores for food, service and atmosphere, what they spent, how loud it was, how long they waited. Each restaurant's page adds those up under "The place", along with today's hours and whether you need to book. Price is also shown in "usuals", a unit I made up: one usual is what a meal for one typically costs at the places read nearby, so 0.7 is cheap for the area and 1.8 is a splurge, in any city or currency.
 
 ## Running your own
 
@@ -69,7 +69,7 @@ The map only lists the 20 or so restaurants Google shows first for a spot. If yo
 
 Walking and driving times are a guess from straight-line distance. The Directions link on a restaurant's page opens the real route in Google Maps.
 
-Google only lists dogs when they're allowed, so when the page says "Google doesn't say", that's not a no. Call ahead.
+I wanted to show whether a place allows dogs, has a patio, and how busy it gets by the hour. Google doesn't hand any of that out through SerpApi (I checked), so dogs and outdoor seating only show up when reviewers mention them. No row doesn't mean no.
 
 SerpApi works by reading Google Maps the way a browser would, which Google's terms don't really allow. That's a big part of why this is a free side project and not a business.
 

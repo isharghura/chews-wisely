@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cidOf, parsePlaces, parseReviewPage } from "./serp.ts";
-import { hoursOf, parseDetails } from "./serp.ts";
+import { hoursOf } from "./serp.ts";
 
 test("search results become places with a short id", () => {
   const places = parsePlaces({
@@ -62,30 +62,13 @@ test("keeps the reviewer's own answers and the place's About labels", async () =
   );
 });
 
-test("a place's own page: labels, hours and how busy it gets", () => {
-  const d = parseDetails(
-    {
-      place_results: {
-        title: "Test Taqueria",
-        price: "$$",
-        hours: [{ monday: "Closed" }, { tuesday: "11\u202fAM–10\u202fPM" }],
-        extensions: [{ pets: ["Dogs allowed"] }, { offerings: ["Vegan options", "Halal food"] }],
-        service_options: { outdoor_seating: true, delivery: false },
-        popular_times: {
-          graph_results: {
-            friday: [{ time: "6\u202fPM", busyness_score: 62 }, { time: "7\u202fPM", busyness_score: 100 }, { time: "8 PM", info: "Closed" }],
-            sunday: "not a list",
-          },
-        },
-      },
-    },
-    "2026-12-28T00:00:00Z",
-  )!;
-  assert.equal(d.price, "$$");
-  assert.deepEqual(d.hours, { monday: "Closed", tuesday: "11\u202fAM–10\u202fPM" });
-  assert.deepEqual(d.about, { pets: ["Dogs allowed"], offerings: ["Vegan options", "Halal food"], service_options: ["outdoor seating"] });
-  assert.deepEqual(d.busy, { friday: [[18, 62], [19, 100]] });
-  assert.equal(parseDetails({ local_results: [] }, "x"), null);
-  // A search result words its hours differently.
-  assert.deepEqual(hoursOf({ operating_hours: { Sunday: "Open 24 hours" } }), { sunday: "Open 24 hours" });
+test("opening hours, in either of the two shapes Google sends", () => {
+  // A list of places has one object for the week.
+  assert.deepEqual(hoursOf({ operating_hours: { Sunday: "Open 24 hours", monday: "5\u202fPM–1\u202fAM (New Year's Eve hours)" } }), {
+    sunday: "Open 24 hours",
+    monday: "5\u202fPM–1\u202fAM (New Year's Eve hours)",
+  });
+  // A single place has a list of one-day objects.
+  assert.deepEqual(hoursOf({ hours: [{ monday: "Closed" }, { tuesday: "11\u202fAM–10\u202fPM" }] }), { monday: "Closed", tuesday: "11\u202fAM–10\u202fPM" });
+  assert.equal(hoursOf({ hours: "Open now" }), undefined);
 });

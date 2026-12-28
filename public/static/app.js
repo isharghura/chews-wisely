@@ -938,45 +938,36 @@ function gettingThere(place) {
   return walk <= 45 ? `About a ${walk} minute walk, or ${drive} by car` : `About ${drive} minutes by car`;
 }
 
-/** What reviewers told Google about their visit, and what Google itself lists: scores, price, how busy, dogs. */
+/** What reviewers told Google about their visit: scores, what they spent, how loud it was. Plus today's hours. */
 function thePlace(more, place) {
   const f = more?.facts;
   if (!f) return null;
   const scores = [["Food", f.food], ["Service", f.service], ["Atmosphere", f.atmosphere]].filter(([, s]) => s);
   const of = (m) => h("span", null, `${n(m.n)} of ${n(m.of)}`);
-  const g = more.google;
-  const onGoogle = () => h("span", null, "Google");
-  const clock = (hour) => `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`;
-  const busyWords = (score) => (score >= 75 ? "As busy as it gets" : score >= 50 ? "Busy" : score >= 25 ? "A little busy" : "Quiet");
+  const hours = more.hours;
   const far = gettingThere(more.spot ?? place);
-  const asked = scores.length > 0 || !!(f.spend || f.noise || f.wait || f.parking || f.meal);
+  const dogs = f.dogs ?? { yes: 0, no: 0 };
+  const asked = scores.length > 0 || !!(f.spend || f.noise || f.wait || f.parking || f.meal || f.booking);
   const rows = [
     far && ["How far", `${far} from your pin`, null],
-    g?.hoursToday && ["Today", `${g.open === false ? "Closed right now. " : g.open ? "Open now. " : ""}${g.hoursToday}`, null],
+    hours && ["Today", `${hours.open === false ? "Closed right now. " : hours.open ? "Open now. " : ""}${hours.today}`, null],
     f.spend && ["Price", `${f.spend.label} a head${more.usuals ? `, ${more.usuals} ${more.usuals === 1 ? "usual" : "usuals"}` : ""}`, h("span", null, plural(f.spend.n, "answer"))],
-    g?.busy?.now != null && g.open !== false && ["Right now", `Usually ${busyWords(g.busy.now).toLowerCase()}`, onGoogle()],
-    g?.busy?.peak && ["Busiest", `${g.busy.peak.day[0].toUpperCase()}${g.busy.peak.day.slice(1)}s around ${clock(g.busy.peak.hour)}`, onGoogle()],
     f.noise && ["Noise", f.noise.answer, of(f.noise)],
     f.wait && ["Wait", f.wait.answer, of(f.wait)],
-    // Google lists dogs when they're allowed. When it lists nothing, that isn't a no.
-    g && ["Dogs", g.dogs ?? "Google doesn't say", g.dogs ? onGoogle() : null],
-    g?.outdoor ? ["Outside", "Outdoor seating", onGoogle()] : f.patio >= 2 && ["Outside", "Outdoor seating", h("span", null, `${n(f.patio)} mention it`)],
-    g?.diets.length > 0 && ["Diets", g.diets.join(", "), onGoogle()],
+    f.booking && ["Booking", f.booking.answer, of(f.booking)],
+    // Only when reviewers bring it up. Most places get no row at all, which isn't a no.
+    dogs.no >= 2 && dogs.no >= dogs.yes ? ["Dogs", "Not allowed, reviewers say", h("span", null, plural(dogs.no, "review"))]
+      : dogs.yes >= 2 && ["Dogs", "Welcome, reviewers say", h("span", null, plural(dogs.yes, "review"))],
+    f.patio >= 2 && ["Outside", "Outdoor seating", h("span", null, `${n(f.patio)} mention it`)],
     f.parking && ["Parking", f.parking.answer, of(f.parking)],
     f.meal && ["Mostly", f.meal.answer, of(f.meal)],
   ].filter(Boolean);
   if (!scores.length && !rows.length) return null;
   const u = more.usual;
-  // Today, hour by hour: a row of bars, the current hour marked.
-  const bars = g?.busy?.today?.length > 3 && h("div", { class: "busy", role: "img", "aria-label": "How busy it usually is today, hour by hour" },
-    g.busy.today.map(([hour, score]) => h("i", { class: hour === g.busy.hour ? "now" : null, style: `height:${Math.max(4, score)}%`, title: `${clock(hour)}: ${busyWords(score).toLowerCase()}` })),
-  );
   return h("section", null,
     h("h2", { class: "label" }, "The place"),
     scores.length > 0 && h("div", { class: "scores" }, scores.map(([name, s]) => h("div", null, h("b", null, s.avg.toFixed(1)), name))),
     rows.length > 0 && h("dl", { class: "facts" }, rows.map(([k, v, count]) => [h("dt", null, k), h("dd", null, v, count)])),
-    bars,
-    bars && h("p", { class: "fine" }, `How busy it usually is today, ${clock(g.busy.today[0][0])} to ${clock(g.busy.today.at(-1)[0])}.`),
     (asked || far) && h("p", { class: "fine" },
       asked ? "Counts are from what reviewers answered when Google asked about their visit." : "",
       far ? " Times are a guess from the distance. Directions, up top, has the real route." : "",

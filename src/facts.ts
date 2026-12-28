@@ -21,6 +21,10 @@ export type Facts = {
   meal: Middle | null;
   /** How many reviewers ticked an outdoor patio or terrace. */
   patio: number;
+  /** The most common answer about booking ("Reservations recommended"). */
+  booking?: Middle | null;
+  /** How many reviews say dogs are welcome, and how many say they aren't. Most places get neither. */
+  dogs?: { yes: number; no: number };
 };
 
 const ENOUGH_SCORES = 5;
@@ -81,6 +85,9 @@ const parkingRank = (a: string) => {
   return s.startsWith("plenty") ? 0 : s.startsWith("somewhat") ? 1 : s.startsWith("difficult") ? 2 : null;
 };
 
+const DOGS_YES = /\b(dog|pet)[- ]friendly\b|\b(dogs?|pets?) (are |were |is |was )?(allowed|welcomed?)\b|\b(brought|bring|took|take|with) (my|our|your|his|her|their) (dogs?|pup|puppy|pooch)\b|\bwater bowl/i;
+const DOGS_NO = /\bno (dogs|pets)\b|\b(dogs?|pets?) (are |were |is |was )?not (allowed|welcome)\b|\bnot (dog|pet)[- ]friendly\b/i;
+
 export function factsOf(reviews: Review[]): Facts {
   // Spend: the middle answer, among those in the currency most reviewers used.
   const spends = reviews.flatMap((r) => {
@@ -105,7 +112,25 @@ export function factsOf(reviews: Review[]): Facts {
   const topMeal = [...meals].sort((a, b) => b[1] - a[1])[0];
   const meal = topMeal && mealTotal >= 8 && topMeal[1] / mealTotal >= 0.6 ? { answer: topMeal[0], n: topMeal[1], of: mealTotal } : null;
 
+  // Booking: the most common answer, leaving out "Not sure".
+  const bookings = new Map<string, number>();
+  for (const r of reviews) {
+    const b = r.details?.reservation;
+    if (typeof b === "string" && b.length <= 40 && !/not sure/i.test(b)) bookings.set(b, (bookings.get(b) ?? 0) + 1);
+  }
+  const bookingTotal = [...bookings.values()].reduce((a, b) => a + b, 0);
+  const topBooking = [...bookings].sort((a, b) => b[1] - a[1])[0];
+  const booking = topBooking && bookingTotal >= ENOUGH_ANSWERS ? { answer: topBooking[0], n: topBooking[1], of: bookingTotal } : null;
+
+  const dogs = { yes: 0, no: 0 };
+  for (const r of reviews) {
+    if (DOGS_NO.test(r.text)) dogs.no++;
+    else if (DOGS_YES.test(r.text)) dogs.yes++;
+  }
+
   return {
+    booking,
+    dogs,
     food: score(reviews, "food"),
     service: score(reviews, "service"),
     atmosphere: score(reviews, "atmosphere"),
@@ -119,7 +144,7 @@ export function factsOf(reviews: Review[]): Facts {
 }
 
 /** Goes up when the summary's shape changes. Old ones are rebuilt from what is already saved. */
-export const SUMMARY_VERSION = 1;
+export const SUMMARY_VERSION = 2;
 
 export type Summary = {
   v: number;

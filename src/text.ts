@@ -127,3 +127,18 @@ export function sized(url: string, width: number): string {
 export function slug(name: string): string {
   return words(name).join("-").slice(0, 60) || "place";
 }
+
+// ---------- Finding a place by its name, as it is typed
+
+/**
+ * A database pattern for one typed word that finds it with or without accents. The database can't
+ * see past an accent, so the letters that carry them become "any one letter": "baton" looks for
+ * "b_t_n" and turns up Bâton. That lets a few strangers in, which `nameHas` then turns away.
+ */
+export const looseLike = (word: string) => `%${word.replace(/[aeiouycn]/g, "_")}%`;
+
+/** Does a place's name hold every typed word? "fez sha" finds "Mr. Fez Shawarma (Downtown)". */
+export function nameHas(name: string, typed: string[]): boolean {
+  const have = words(name).join(" ");
+  return typed.length > 0 && typed.every((w) => have.includes(w));
+}

@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --experimental-strip-types src/*.test.ts",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:migrate:remote": "wrangler d1 migrations apply DB --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "tally": "wrangler d1 execute DB --remote --command \"SELECT substr(bucket, 7) AS day, who AS what, n FROM usage WHERE bucket LIKE 'tally:%' ORDER BY bucket DESC, n DESC LIMIT 400\"",
+    "tally:local": "wrangler d1 execute DB --local --command \"SELECT substr(bucket, 7) AS day, who AS what, n FROM usage WHERE bucket LIKE 'tally:%' ORDER BY bucket DESC, n DESC LIMIT 400\""
   },
   "dependencies": {
     "@photostructure/tz-lookup": "^11.8.0",

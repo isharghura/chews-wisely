@@ -60,6 +60,11 @@ img { display: block; max-width: 100%; }
 .hero { padding: 9vh 0 26px; }
 .hero h1 { font: 600 clamp(34px, 10vw, 46px)/1.04 var(--serif); letter-spacing: -0.02em; text-wrap: balance; }
 .hero p { margin-top: 14px; color: var(--soft); font-size: 17px; max-width: 30em; text-wrap: pretty; }
+/* Someone who has been here before came for their places, not the pitch. */
+.hero.brief { padding: 4vh 0 20px; }
+.hero.brief h1 { font-size: clamp(26px, 7.4vw, 34px); line-height: 1.1; }
+/* A search has no pitch at all, so the box needs its own air under the name. */
+.top + .search { margin-top: 18px; }
 
 .search { display: flex; gap: 8px; }
 .search input {
@@ -77,6 +82,10 @@ img { display: block; max-width: 100%; }
 /* The main way in. The search box under it is the second. */
 .nearby { display: flex; align-items: center; justify-content: center; height: 54px; margin-bottom: 10px; border-radius: 12px; background: var(--ink); color: var(--bg); text-decoration: none; font-weight: 600; }
 .nearby:active { transform: translateY(1px); }
+
+/* Places already read that match what's being typed. Close under the box, since they answer it. */
+.hints:not(:empty) { margin-top: 18px; }
+.hints .label { margin-bottom: 2px; }
 
 .label { font: 600 12px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--soft); }
 section { margin-top: 38px; }
@@ -119,13 +128,17 @@ section > .label { margin-bottom: 6px; }
 .dot { width: 34px; height: 34px; display: grid; place-items: center; text-decoration: none; }
 .dot::before { content: ""; width: 13px; height: 13px; border-radius: 50%; background: var(--ink); border: 2px solid var(--bg); transition: scale 0.12s ease; }
 .dot.read::before { background: var(--green); }
-.dot span { display: none; position: absolute; bottom: 30px; left: 50%; translate: -50%; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding: 6px 10px; background: var(--ink); color: var(--bg); border-radius: 8px; font: 600 13.5px/1.2 var(--sans); }
-.dot.low span { bottom: auto; top: 30px; }
-.dot.left span { left: 4px; translate: 0; }
-.dot.right span { left: auto; right: 4px; translate: 0; }
 .dot.on { z-index: 3; }
-.dot.on::before { scale: 1.45; }
-.dot.on span { display: block; }
+.dot.on::before { scale: 1.6; box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 22%, transparent); }
+/* The place whose dot is picked, as a row from the list, lying along the bottom of the map. */
+.card { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 4; padding: 0 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.16); }
+.card.high { bottom: auto; top: 60px; }
+/* The key to the dots: one green dot and two words, in the corner the button doesn't use. */
+.mapbox .legend { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border-radius: 14px; background: color-mix(in srgb, var(--card) 88%, transparent); color: var(--soft); font-size: 13px; pointer-events: none; }
+.mapbox .legend[hidden] { display: none; }
+.mapbox .legend::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
+.card .places li { border-bottom: 0; }
+.card .places a { padding: 11px 0; min-height: 0; }
 .you { width: 14px; height: 14px; border-radius: 50%; background: #3f73c4; border: 2px solid #fff; box-shadow: 0 0 0 5px rgba(63, 115, 196, 0.22); pointer-events: none; }
 
 .reach { margin-top: 14px; color: var(--soft); }
@@ -224,6 +237,9 @@ section > .label { margin-bottom: 6px; }
 .row .peek { margin-top: 7px; color: var(--soft); font-size: 14.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row .thumb { width: 60px; height: 60px; }
 .row .kind { margin-left: 8px; color: var(--soft); font-size: 13.5px; font-weight: 400; }
+/* A small arrow at the end of the count, to say the row opens. It turns over when it has. */
+.row .stat::after { content: ""; flex: none; width: 7px; height: 7px; margin: -3px 3px 0 auto; border: solid var(--soft); border-width: 0 1.6px 1.6px 0; rotate: 45deg; opacity: 0.75; transition: rotate 0.15s ease; }
+li.open .row .stat::after { margin-top: 4px; rotate: 225deg; }
 .all { display: block; width: 100%; height: 48px; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; background: none; font-weight: 600; }
 .all:hover { border-color: var(--soft); }
 .more { padding: 0 0 18px 34px; }
@@ -301,11 +317,12 @@ li.open .peek { display: none; }
 .viewer button, .viewer a { background: none; border: 0; color: inherit; padding: 12px 10px; text-underline-offset: 3px; }
 .viewer .x { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 10px; color: #e9e5dc; font-size: 15px; }
 .viewer [disabled] { opacity: 0.3; }
+.viewer .nth { position: absolute; top: calc(20px + env(safe-area-inset-top)); left: 20px; color: #e9e5dc; font-size: 15px; font-variant-numeric: tabular-nums; }
 
 .toast { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14.5px; z-index: 20; }
 
 @media (prefers-reduced-motion: reduce) {
-  .pin, .dot::before { transition: none; }
+  .pin, .dot::before, .row .stat::after { transition: none; }
   .wait img { animation: none; }
   .track i { transition: none; }
 }

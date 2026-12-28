@@ -7,7 +7,7 @@ import { dayName, localNow, openAt, stretches, zoneAt } from "./hours.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
 import { OutForToday, outForToday, type Ask } from "./tag.ts";
-import { clean, dishKey, fold, slug } from "./text.ts";
+import { clean, dishKey, fold, looseLike, nameHas, slug, words } from "./text.ts";
 import type { Analysis, Dish, Place } from "./types.ts";
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -562,13 +562,45 @@ app.post("/api/place/:cid/read", async (c) => {
   });
 });
 
+// ---------- Lists of places that have been read
+
+const dishesOf = (summary: string | null) => (parseSummary(summary)?.dishes ?? []).map((d) => ({ name: d.name, fits: d.fits }));
+
+/** A read place as a list shows it: who it is and its pick, with the diet notes so the page can name the dish that fits whoever is looking. */
+const readRow = (p: Place, r: { top_dish: string | null; summary: string | null }) => ({
+  cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, type: p.type, thumbnail: p.thumbnail, topDish: r.top_dish,
+  dishes: dishesOf(r.summary),
+});
+
+// Read places whose name holds what is being typed, nearest first. Shown under the search box as
+// you type. Nothing is asked of Google or the model, so these cost nothing and open at once.
+app.get("/api/suggest", async (c) => {
+  const typed = words(clean(c.req.query("q") ?? "").slice(0, 80)).slice(0, 5);
+  if (typed.join("").length < 2) return c.json({ places: [] });
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.top_dish, a.summary, p.json FROM analyses a JOIN places p ON p.cid = a.cid WHERE a.top_dish IS NOT NULL AND ${typed.map(() => "p.name LIKE ?").join(" AND ")} LIMIT 40`,
+  )
+    .bind(...typed.map(looseLike))
+    .all<{ top_dish: string; summary: string | null; json: string }>();
+  const at = whereabouts(c);
+  const away = (p: Place) => (at && p.lat !== null && p.lng !== null ? metres(at, { lat: p.lat, lng: p.lng }) : Infinity);
+  const places = results
+    .map((r) => ({ p: JSON.parse(r.json) as Place, r }))
+    .filter(({ p }) => nameHas(p.name, typed))
+    // Two branches of one name: the closer one is the likelier. With nowhere to measure from, the better known.
+    .sort((x, y) => away(x.p) - away(y.p) || (y.p.reviews ?? 0) - (x.p.reviews ?? 0))
+    .slice(0, 5)
+    .map(({ p, r }) => readRow(p, r));
+  // Private: the order depends on where the visitor is.
+  return c.json({ places }, 200, { "Cache-Control": "private, max-age=120" });
+});
+
 // What others have had read lately, near the visitor. These open instantly and cost nothing.
 // A spot the visitor's own phone sent is trusted to 50 km. Cloudflare's guess from the connection
 // can be a city or two out, so it gets a wider net. With neither, there's nothing near to show.
 app.get("/api/recent", async (c) => {
   const said = spot(num(c.req.query("lat")), num(c.req.query("lng")));
   const at = said ?? whereabouts(c);
-  const dishesOf = (summary: string | null) => (parseSummary(summary)?.dishes ?? []).map((d) => ({ name: d.name, fits: d.fits }));
 
   // The places this phone already lists, so their pick and diet notes can be brought up to date.
   const cids = [...new Set((c.req.query("cids") ?? "").split(",").filter(validCid))].slice(0, 50);
@@ -595,11 +627,7 @@ app.get("/api/recent", async (c) => {
       .map((r) => ({ p: JSON.parse(r.json) as Place, r }))
       .filter(({ p }) => p.lat !== null && p.lng !== null && metres(at, { lat: p.lat, lng: p.lng }) <= reach)
       .slice(0, 8)
-      .map(({ p, r }) => ({
-        cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, type: p.type, thumbnail: p.thumbnail, topDish: r.top_dish,
-        // With their diet notes, so the page can name the dish that fits whoever is looking.
-        dishes: dishesOf(r.summary),
-      }));
+      .map(({ p, r }) => readRow(p, r));
   }
   // Private: the answer depends on where the visitor is.
   return c.json({ places, known, searchOn: !!c.env.SERPAPI_KEY }, 200, { "Cache-Control": "private, max-age=60" });
@@ -621,6 +649,19 @@ app.get("/r/:slug", async (c) => {
   }
   const { place, analysis } = stored;
   if (!place) return page;
+  // A read place goes out with its answer inside the page, the same thing /api/place would say,
+  // so whoever opens the link sees the dish without waiting on a second request.
+  let sent: string | null = null;
+  if (analysis) {
+    try {
+      // `at` is when this was put together. The page won't use a copy the browser has kept for long.
+      const all = { at: Date.now(), place, analysis, stale: stored.stale, running: false, canRead: stored.kept || !!c.env.SERPAPI_KEY, ...(await about(c, place)) };
+      // "<" is written the long way, so nothing in a review can close the script tag it sits in.
+      sent = JSON.stringify(all).replace(/</g, "\\u003c");
+    } catch {
+      // The page asks for it instead.
+    }
+  }
   const top = analysis?.dishes[0];
   const title = top ? `At ${place.name}, get the ${lowerFirst(top.name)}` : `What to order at ${place.name}`;
   const description = top
@@ -635,6 +676,7 @@ app.get("/r/:slug", async (c) => {
     .on('meta[property="og:description"]', set(description))
     .on('meta[property="og:image"]', set(image))
     .on('meta[property="og:url"]', set(c.req.url))
+    .on("body", { element: (e) => void (sent && e.append(`<script type="application/json" id="boot">${sent}</script>`, { html: true })) })
     .transform(page);
 });
 

@@ -110,8 +110,19 @@ test("with tags kept from an earlier read, counting again needs no model", async
   let calls = 0;
   let kept = 0;
   const ask: Ask = async () => (calls++, { why: [] });
-  const a = await rankReviews(place, few, [], { ask, model: "test", tags, onTags: () => void kept++, whys: { "birria taco": "Crisp shells.", flan: "Silky." } });
+  const fits = { "birria taco": { vegetarian: "n" as const }, flan: { vegetarian: "y" as const, dairy: "n" as const } };
+  const a = await rankReviews(place, few, [], { ask, model: "test", tags, onTags: () => void kept++, whys: { "birria taco": "Crisp shells.", flan: "Silky." }, fits });
   assert.equal(calls, 0);
+  assert.equal(a.diets, "model");
+  assert.deepEqual(a.dishes.map((d) => d.fits), [{ vegetarian: "n" }, { vegetarian: "y", dairy: "n" }]);
+
+  // A count from before diets existed asks once, about the dishes, and nothing else.
+  const asked: string[] = [];
+  const diets: Ask = async (system) => (asked.push(system.slice(0, 12)), { dishes: [{ id: 1, vegetarian: "no" }, { id: 2, vegetarian: "yes", dairy_free: "no" }] });
+  const b = await rankReviews(place, few, [], { ask: diets, model: "test", tags, whys: { "birria taco": "Crisp shells.", flan: "Silky." } });
+  assert.deepEqual(asked, ["You know how"]);
+  assert.equal(b.dishes[1].fits?.dairy, "n");
+  assert.equal(b.dishes[1].fits?.vegan, "n");
   assert.equal(kept, 0, "nothing new to keep");
   assert.deepEqual(a.dishes.map((d) => [d.name, d.fans, d.why]), [["Birria tacos", 2, "Crisp shells."], ["Flan", 1, "Silky."]]);
   assert.deepEqual(a.tips, [{ text: "Bring cash", count: 2 }]);

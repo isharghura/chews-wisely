@@ -7,7 +7,7 @@ import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } f
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
 import { OutForToday, outForToday, type Ask } from "./tag.ts";
 import { clean, dishKey, fold, slug } from "./text.ts";
-import type { Analysis, Place } from "./types.ts";
+import type { Analysis, Dish, Place } from "./types.ts";
 
 const app = new Hono<{ Bindings: Bindings }>();
 type C = Context<{ Bindings: Bindings }>;
@@ -497,7 +497,10 @@ app.post("/api/place/:cid/read", async (c) => {
         ).run().then(() => {});
       const whys: Record<string, string> = {};
       if (saved) for (const d of previous?.dishes ?? []) if (d.why) whys[dishKey(d.name)] = d.why;
-      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep, whys }, (p: Progress) => send(p));
+      // Diet notes carry over the same way, but only ones the model had a say in.
+      const fits: Record<string, Dish["fits"]> = {};
+      if (saved && previous?.diets === "model") for (const d of [...previous.dishes, ...previous.skip]) if (d.fits) fits[dishKey(d.name)] = d.fits;
+      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep, whys, fits }, (p: Progress) => send(p));
       const summary = summarize(result, held?.reviews ?? []);
       await env.DB.batch([
         env.DB.prepare("INSERT OR REPLACE INTO analyses (cid, json, top_dish, created_at, summary) VALUES (?, ?, ?, ?, ?)").bind(

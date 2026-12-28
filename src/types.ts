@@ -78,6 +78,8 @@ export type Dish = {
   score: number;
   /** One line written by the model from the quotes. */
   why: string | null;
+  /** Which diets it fits: "y", "n", or missing when we can't tell. See diet.ts. */
+  fits?: Partial<Record<string, "y" | "n">>;
   quotes: Quote[];
   photos: Photo[];
 };
@@ -102,6 +104,10 @@ export type Analysis = {
   photos: Photo[];
   createdAt: string;
   model: string;
+  /** Where the diet notes on the dishes came from: the model and the names, or the names alone. */
+  diets?: "model" | "names";
+  /** What reviewers say about eating here on a diet: a count and a sentence or two for each. */
+  dietTalk?: Partial<Record<string, { n: number; quotes: string[] }>>;
   /** True for the built-in example, which is not a real place. */
   sample?: boolean;
 };

@@ -170,6 +170,17 @@ export function parseDiets(raw: unknown, count: number): Map<number, Fits> {
   return out;
 }
 
+// A name that says what kind of thing it is, not what's in it: "salad", "thali plate", "big breakfast".
+// The model guessed at these and its guesses changed from one run to the next.
+const KIND = any(
+  "salads?|soups?|stews?|plates?|platters?|thalis?|combos?|combinations?|specials?|samplers?|feasts?|meals?|sets?|bento|box(es)?|trios?|breakfasts?|brunch|lunch|dinner|curry|curries|sandwich(es)?|wraps?|bowls?|noodles?|pasta|pizzas?|burgers?|tacos?|dumplings?|rolls?|desserts?|appetizers?|sides?|starters?|entrees?|mains?|dish(es)?|food|menu|tasting|buffet",
+);
+const FILLER = any("mixed|house|daily|big|small|large|regular|mini|maha|royal|deluxe|traditional|classic|signature|famous|fresh|hot|cold|family|style|half|full|chefs?|the|of|day|our|for|two|one|and|with|a|s");
+const loose = (name: string) => {
+  const words = fold(name).replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.every((w) => KIND.test(w) || FILLER.test(w)) && words.some((w) => KIND.test(w));
+};
+
 const SET_MEAL = /\b(thali|platter|combo|combination|plate|set|bento|sampler|feast|meal|tasting|buffet|special|brunch|breakfast|box|trio|for (two|2))\b/;
 
 /** The name wins wherever it has something to say. The model fills in the rest. */
@@ -179,6 +190,8 @@ export function settle(name: string, model: Fits | undefined): Fits {
   // Nuts get ground into too many sauces and sweets for "usually" to be worth much to someone
   // with an allergy. The model may rule a dish out for nuts, never in.
   if (out.nuts === "y" && named.nuts !== "y") delete out.nuts;
+  // With nothing in the name to go on, the model may rule a dish out, never in.
+  if (loose(name)) for (const d of DIETS) if (out[d] === "y" && named[d] !== "y") delete out[d];
   // A set meal is several dishes on one tray. Its name says nothing about the bread and sides.
   if (SET_MEAL.test(fold(name))) for (const d of ["gluten", "dairy"] as const) if (out[d] === "y" && named[d] !== "y") delete out[d];
   // A diet can't pass while a stricter one it contains fails, or the other way round.

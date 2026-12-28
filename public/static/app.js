@@ -136,23 +136,26 @@ const carry = (p) => sessionStorage.setItem(`cw:place:${p.cid}`, JSON.stringify(
 
 const stars = (p) => (p.rating ? `${p.rating.toFixed(1)} on Google` : null);
 
-const placeRow = (p) =>
+const rated = (p) => (p.rating ? `${p.rating.toFixed(1)}${p.reviews ? ` (${n(p.reviews)})` : ""}` : null);
+
+/** One row in a list of places. `lead` goes first on the second line, for whatever the list is sorted by. */
+const placeRow = (p, lead) =>
   h("li", { "data-cid": p.cid },
     h("a", { href: `/r/${p.slug}`, "data-link": true, onclick: () => carry(p) },
       p.thumbnail ? img(p.thumbnail, 160) : h("div", { class: "thumb" }),
       h("div", { class: "txt" },
         h("div", { class: "name" }, p.name),
         // On the map the address is no help, you can see where it is. The rating and the kind of place say more.
-        h("div", { class: "where" }, (p.walk ? [p.rating ? `${p.rating.toFixed(1)}${p.reviews ? ` (${n(p.reviews)})` : ""}` : null, p.type] : [p.address, stars(p)]).filter(Boolean).join(" · ")),
-        p.closed && h("div", { class: "shut" }, "Temporarily closed"),
+        h("div", { class: "where" }, (p.walk ? [lead, rated(p), p.type, lead ? null : p.spend] : [p.address, stars(p)]).filter(Boolean).join(" · ")),
+        p.closed ? h("div", { class: "shut" }, "Temporarily closed") : p.open === false && h("div", { class: "shut" }, "Closed right now"),
         p.topDish && h("div", { class: "get" }, `Get the ${lowerFirst(p.topDish)}`),
       ),
       p.walk ? h("span", { class: "walk" }, `${p.walk} min`) : h("span", { class: "chev", "aria-hidden": "true" }, "›"),
     ),
   );
 
-function placeList(places) {
-  const list = h("ul", { class: "places" }, places.map(placeRow));
+function placeList(places, lead = () => null) {
+  const list = h("ul", { class: "places" }, places.map((p) => placeRow(p, lead(p))));
   list.querySelectorAll("img").forEach((i) => i.classList.add("thumb"));
   return list;
 }
@@ -255,6 +258,47 @@ const RINGS = [{ minutes: 5, metres: 300 }, { minutes: 10, metres: 600 }, { minu
 const MAP_FILES = "/static/vendor/maplibre-6.23.1";
 const AROUND_THE_WORLD = 40_075_016.686; // metres, at the equator
 
+// The ways to order what's inside the ring. `needs` says the order only means something for places that have been read.
+const usuals = (p) => (p.usuals ? `${p.usuals} ${p.usuals === 1 ? "usual" : "usuals"}` : null);
+const SORTS = [
+  { id: "closest", name: "Closest", label: "Nearest first", by: (a, b) => a.metres - b.metres },
+  { id: "overall", name: "Best overall", label: "Best overall: stars, weighed by how many people gave them", by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0) },
+  { id: "reviewed", name: "Most reviewed", label: "Most reviewed", by: (a, b) => (b.reviews ?? 0) - (a.reviews ?? 0) },
+  { id: "gems", name: "Hidden gems", label: "Hidden gems: 4.5 stars or better, and not many reviews yet", only: (p) => p.gem, by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0), none: "No hidden gems inside the ring. Try a longer walk." },
+  { id: "food", name: "Best food", label: "Best food: how reviewers scored the food itself", needs: (p) => p.food !== null, by: (a, b) => b.food - a.food, lead: (p) => (p.food !== null ? `Food ${p.food.toFixed(1)}` : null) },
+  { id: "value", name: "Best value", label: "Best value: good food for less than is usual around here", needs: (p) => p.value !== null, by: (a, b) => b.value - a.value, lead: (p) => (p.value !== null ? [p.spend, usuals(p)].filter(Boolean).join(", ") : null) },
+  { id: "dishes", name: "Best dishes", label: "Best dishes", needs: (p) => p.dishes.length > 0 },
+];
+
+/** Reads one place start to finish without showing its page. Resolves to { ok } or { ok: false, out, message }. */
+async function readQuietly(cid) {
+  let res;
+  try {
+    res = await fetch(`/api/place/${cid}/read`, { method: "POST" });
+  } catch {
+    return { ok: false, message: "You seem to be offline." };
+  }
+  if (res.status === 202) {
+    // Someone else is reading it right now. Give them a minute.
+    for (let i = 0; i < 25; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const { ok, data } = await api(`/api/place/${cid}`);
+      if (ok && data.analysis) return { ok: true };
+      if (ok && !data.running) break;
+    }
+    return { ok: false, message: "That one is taking too long." };
+  }
+  const text = await res.text().catch(() => "");
+  let last = {};
+  try {
+    last = JSON.parse(text.trim().split("\n").pop() || "{}");
+  } catch {
+    // not JSON: treated as a failure below
+  }
+  if (last.done) return { ok: true };
+  return { ok: false, out: last.error === "out", stop: res.status === 429 || last.error === "out", message: last.message ?? "Something went wrong reading the reviews." };
+}
+
 let leaveMap = null; // puts the map away when the page changes
 let mapLibrary = null;
 
@@ -290,6 +334,8 @@ async function showNear() {
     // nothing saved
   }
   let ring = RINGS.find((r) => r.minutes === back?.ring) ?? RINGS[0];
+  let sort = SORTS.find((s) => s.id === back?.sort) ?? SORTS[0];
+  let shown = null; // the last answer from the server, so changing the order doesn't ask again
 
   const canvas = h("div", { class: "canvas" });
   const ringEl = h("div", { class: "ring" });
@@ -297,8 +343,14 @@ async function showNear() {
   const here = h("button", { class: "here", type: "button" }, "My location");
   const box = h("div", { class: "mapbox" }, canvas, ringEl, pin, here);
   const reach = h("p", { class: "reach" });
+  const order = h("select", { "aria-label": "Sort by", onchange: () => {
+    sort = SORTS.find((s) => s.id === order.value) ?? SORTS[0];
+    remember();
+    if (shown) draw(shown);
+  } }, SORTS.map((s) => h("option", { value: s.id, selected: s === sort }, s.name)));
+  const sorting = h("p", { class: "sorting" }, "Sorted by ", order);
   const results = h("div", { "aria-live": "polite" }, h("p", { class: "note" }, "Opening the map…"));
-  paint(h("header", { class: "top" }, brand()), box, reach, results);
+  paint(h("header", { class: "top" }, brand()), box, reach, sorting, results);
 
   const first = back ?? (await firstSpot());
   let lib;
@@ -414,8 +466,11 @@ async function showNear() {
 
     const lookButton = (text) => h("button", { class: "look", type: "button", onclick: look }, text);
     const kids = [];
-    if (places.length) kids.push(h("section", null, h("h2", { class: "label" }, "Nearest first"), placeList(places)));
+    shown = problem ? null : data;
+    if (places.length) kids.push(...listing(places, data));
     if (problem) kids.push(h("p", { class: "note" }, problem));
+    // An order that depends on reads has its own footer (how many are read, and a button to read more).
+    else if (sort.needs && places.length) void 0;
     else if (data.note) kids.push(h("p", { class: "note" }, data.note));
     else if (!data.canLook) kids.push(h("p", { class: "note" }, "Search isn't switched on yet, so the map only shows places that have already been read."));
     else if (!data.looked) {
@@ -429,16 +484,89 @@ async function showNear() {
     choose(chosen);
   }
 
+  /** The list in the chosen order. Orders that depend on a place having been read say how many have been. */
+  function listing(places, data) {
+    const pick = sort.only ? places.filter(sort.only) : places;
+    const have = sort.needs ? pick.filter(sort.needs) : pick;
+    const rest = sort.needs ? pick.filter((p) => !sort.needs(p)).sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0)) : [];
+    const out = [];
+
+    if (sort.id === "dishes") {
+      const dishes = have.flatMap((p) => p.dishes.map((d) => ({ ...d, place: p }))).sort((a, b) => b.score - a.score).slice(0, 12);
+      if (dishes.length) {
+        const list = h("ul", { class: "places" }, dishes.map((d) =>
+          h("li", null,
+            h("a", { href: `/r/${d.place.slug}`, "data-link": true, onclick: () => carry(d.place) },
+              d.photo ? img(d.photo, 160) : h("div", { class: "thumb" }),
+              h("div", { class: "txt" },
+                h("div", { class: "name" }, d.name),
+                h("div", { class: "where" }, `${d.place.name} · ${n(d.backers)} of ${n(d.read)} reviews`),
+              ),
+              h("span", { class: "walk" }, `${d.place.walk} min`),
+            ),
+          )));
+        list.querySelectorAll("img").forEach((i) => i.classList.add("thumb"));
+        out.push(h("section", null, h("h2", { class: "label" }, `Best dishes within a ${ring.minutes} minute walk`), list));
+      }
+    } else if (have.length) {
+      out.push(h("section", null, h("h2", { class: "label" }, sort.label), placeList([...have].sort(sort.by), sort.lead)));
+    } else if (sort.none) {
+      out.push(h("p", { class: "note" }, sort.none));
+    }
+
+    if (sort.needs) {
+      const unread = rest.filter((p) => !p.read && !p.closed);
+      const batch = unread.slice(0, 5);
+      out.push(
+        h("p", { class: "note" },
+          have.length ? `${n(have.length)} of the ${n(pick.length)} places here ${have.length === 1 ? "has" : "have"} been read.` : "None of the places here have been read yet, so there's nothing to rank.",
+          sort.id === "value" && !data.usual && have.length === 0 && places.some((p) => p.read) ? " Value needs three read places nearby to know what's usual." : "",
+        ),
+      );
+      if (batch.length && data.canLook) {
+        out.push(
+          h("button", { class: "look", type: "button", onclick: (e) => readBatch(batch, e.currentTarget) }, `Read ${batch.length === 1 ? "one more" : `the next ${batch.length}`}`),
+          h("p", { class: "fine" }, "Starts with the best rated. About half a minute each."),
+        );
+      }
+      if (rest.length && sort.id !== "dishes") out.push(h("section", null, h("h2", { class: "label" }, "Not read yet"), placeList(rest)));
+    }
+    return out;
+  }
+
+  async function readBatch(batch, button) {
+    const status = h("p", { class: "note", role: "status" });
+    button.nextElementSibling?.remove();
+    button.replaceWith(status);
+    let done = 0;
+    for (const p of batch) {
+      status.textContent = `Reading ${p.name} (${done + 1} of ${batch.length})…`;
+      const r = await readQuietly(p.cid);
+      if (me !== view) return;
+      if (r.ok) done++;
+      else if (r.stop) {
+        toast(r.out ? "The free AI has hit today's limit." : r.message);
+        break;
+      }
+    }
+    status.textContent = done ? `Read ${plural(done, "place")}.` : "Couldn't read any just now.";
+    refresh();
+  }
+
   const spotNow = () => {
     const c = map.getCenter();
     return { lat: c.lat.toFixed(5), lng: c.lng.toFixed(5) };
+  };
+  const remember = () => {
+    const at = spotNow();
+    sessionStorage.setItem("cw:near", JSON.stringify({ lat: Number(at.lat), lng: Number(at.lng), ring: ring.minutes, zoom: map.getZoom(), sort: sort.id }));
   };
 
   async function refresh() {
     const at = spotNow();
     const arrived = lookOnArrival;
     lookOnArrival = false;
-    sessionStorage.setItem("cw:near", JSON.stringify({ lat: Number(at.lat), lng: Number(at.lng), ring: ring.minutes, zoom: map.getZoom() }));
+    remember();
     if (map.getZoom() < 11) {
       // Zoomed out to a whole city or country: the ring is a speck, so there is nothing sensible to list.
       asked++;
@@ -573,7 +701,7 @@ async function showPlace(slug) {
   const { ok, data } = await api(`/api/place/${cid}`);
   if (me !== view) return;
   if (!ok) return message(known, "Can't find that place.", "", h("a", { href: "/", "data-link": true }, "Search for it by name."));
-  if (data.analysis) return showAnalysis(data.analysis, data.stale && data.canRead);
+  if (data.analysis) return showAnalysis(data.analysis, data.stale && data.canRead, data);
   if (!data.canRead) return message(data.place, "Search isn't switched on yet.", "This place hasn't been read.", h("a", { href: "/r/sample", "data-link": true }, "See an example."));
   read(data.place, data.running, me);
 }
@@ -630,7 +758,7 @@ async function read(place, alreadyRunning, me) {
       await new Promise((r) => setTimeout(r, 3000));
       if (me !== view) return;
       const { ok, data } = await api(`/api/place/${place.cid}`);
-      if (ok && data.analysis) return showAnalysis(data.analysis);
+      if (ok && data.analysis) return showAnalysis(data.analysis, false, data);
       if (ok && !data.running) return failed();
     }
     failed("It's taking too long. Try again in a minute.");
@@ -647,7 +775,7 @@ async function read(place, alreadyRunning, me) {
   if (res.status === 202) return wait();
   if (!res.ok || !res.body || !(res.headers.get("Content-Type") ?? "").includes("ndjson")) {
     const data = await res.json().catch(() => ({}));
-    if (data.done && data.analysis) return showAnalysis(data.analysis);
+    if (data.done && data.analysis) return showAnalysis(data.analysis, false, data);
     if (data.error === "out") return outForToday(place);
     return message(place, res.status === 429 ? "Hold on." : "That didn't work.", data.message ?? "Something went wrong.");
   }
@@ -666,7 +794,7 @@ async function read(place, alreadyRunning, me) {
         if (!line.trim()) continue;
         const msg = JSON.parse(line);
         if (me !== view) return;
-        if (msg.done) return showAnalysis(msg.analysis);
+        if (msg.done) return showAnalysis(msg.analysis, false, msg);
         if (msg.error) return msg.error === "out" ? outForToday(place) : failed(msg.message);
         w.set(msg);
       }
@@ -781,7 +909,34 @@ function forTwo(t) {
   return text[0].toUpperCase() + text.slice(1) + ".";
 }
 
-function showAnalysis(a, canRefresh = false) {
+/** What reviewers told Google about their visit: scores, what they spent, how loud it was. */
+function thePlace(more) {
+  const f = more?.facts;
+  if (!f) return null;
+  const scores = [["Food", f.food], ["Service", f.service], ["Atmosphere", f.atmosphere]].filter(([, s]) => s);
+  const of = (m) => h("span", null, `${n(m.n)} of ${n(m.of)}`);
+  const rows = [
+    f.spend && ["Price", `${f.spend.label} a head${more.usuals ? `, ${more.usuals} ${more.usuals === 1 ? "usual" : "usuals"}` : ""}`, h("span", null, plural(f.spend.n, "answer"))],
+    f.noise && ["Noise", f.noise.answer, of(f.noise)],
+    f.wait && ["Wait", f.wait.answer, of(f.wait)],
+    f.parking && ["Parking", f.parking.answer, of(f.parking)],
+    f.meal && ["Mostly", f.meal.answer, of(f.meal)],
+    f.patio >= 2 && ["Patio", "Outdoor seating", h("span", null, `${n(f.patio)} mention it`)],
+  ].filter(Boolean);
+  if (!scores.length && !rows.length) return null;
+  const u = more.usual;
+  return h("section", null,
+    h("h2", { class: "label" }, "The place"),
+    scores.length > 0 && h("div", { class: "scores" }, scores.map(([name, s]) => h("div", null, h("b", null, s.avg.toFixed(1)), name))),
+    rows.length > 0 && h("dl", { class: "facts" }, rows.map(([k, v, count]) => [h("dt", null, k), h("dd", null, v, count)])),
+    h("p", { class: "fine" },
+      "From what reviewers answered when Google asked about their visit.",
+      more.usuals && u ? ` One usual is what a meal for one typically costs within ${u.km ?? 2} km of here: about ${u.currency}${n(Math.round(u.amount))}, going by ${plural(u.places, "place")} read so far.` : "",
+    ),
+  );
+}
+
+function showAnalysis(a, canRefresh = false, more = null) {
   const place = a.place;
   const top = a.dishes[0];
   document.title = top ? `At ${place.name}, get the ${lowerFirst(top.name)} · Chews Wisely` : `${place.name} · Chews Wisely`;
@@ -811,6 +966,7 @@ function showAnalysis(a, canRefresh = false) {
     a.tips.length > 0 && h("section", null, h("h2", { class: "label" }, "Know before you go"),
       h("ul", { class: "tips" }, a.tips.map((t) => h("li", null, t.text, t.count > 1 && h("span", null, plural(t.count, "review"))))),
     ),
+    thePlace(more),
     !top && a.photos.length > 0 && h("section", null, h("h2", { class: "label" }, "From reviewers"), photoStrip(a.photos, place.name)),
     h("p", { class: "method" },
       `Based on ${plural(a.reviewsRead, "Google review")}, the most relevant and the newest`,

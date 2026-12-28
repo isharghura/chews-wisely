@@ -126,8 +126,12 @@ section > .label { margin-bottom: 6px; }
 .reach { margin-top: 14px; color: var(--soft); }
 .reach button { min-width: 40px; height: 40px; margin: 0 1px; padding: 0 8px; background: none; border: 1px solid transparent; border-radius: 10px; color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
 .reach button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); text-decoration: none; }
+.sorting { margin-top: 6px; color: var(--soft); }
+.sorting select { height: 40px; margin-left: 4px; padding: 0 34px 0 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-weight: 600; color: var(--ink); -webkit-appearance: none; appearance: none; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238a857b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
+.fine { margin-top: 10px; color: var(--soft); font-size: 13.5px; text-wrap: pretty; }
+.look + .fine { text-align: center; }
 .look { display: block; width: 100%; height: 52px; border: 0; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
-.reach + div section:first-child { margin-top: 22px; }
+.sorting + div section:first-child { margin-top: 22px; }
 .maplibregl-ctrl-attrib { font: 11px/1.4 var(--sans); }
 
 /* ---------- A restaurant */
@@ -189,6 +193,13 @@ li.open .peek { display: none; }
 .skip p { margin-top: 4px; color: var(--soft); font-size: 14.5px; }
 .tips li { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
 .tips span { color: var(--soft); font-size: 13.5px; flex: none; }
+.scores { display: flex; gap: 28px; padding: 14px 0 12px; border-top: 1px solid var(--line); color: var(--soft); font-size: 14px; }
+.scores b { display: block; font: 600 30px/1.05 var(--serif); color: var(--ink); font-variant-numeric: lining-nums; }
+.facts { display: grid; grid-template-columns: 84px 1fr; margin: 0; border-top: 1px solid var(--line); }
+.facts dt, .facts dd { margin: 0; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.facts dt { color: var(--soft); font-size: 14.5px; }
+.facts dd { display: flex; justify-content: space-between; gap: 14px; align-items: baseline; }
+.facts dd span { flex: none; color: var(--soft); font-size: 13.5px; }
 .two { font: 19px/1.45 var(--serif); padding: 14px 0 0; border-top: 1px solid var(--line); text-wrap: pretty; }
 
 .method { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--soft); font-size: 13.5px; text-wrap: pretty; }

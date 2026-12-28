@@ -18,7 +18,9 @@ A small AI model on Cloudflare then goes through each review and writes down whi
 
 Once a place has been read it's saved for 30 days, so the next person gets it instantly.
 
-The map is [MapLibre](https://maplibre.org) with [OpenFreeMap](https://openfreemap.org) tiles, so there's no map key to set up. You move the map under a pin, pick how far you'd walk (5, 10 or 20 minutes), and it lists the restaurants inside the ring. Where you are isn't stored. When it asks Google what's around, it sends a grid point near the pin, not the pin itself.
+The map is [MapLibre](https://maplibre.org) with [OpenFreeMap](https://openfreemap.org) tiles, so there's no map key to set up. You move the map under a pin, pick how far you'd walk (5, 10 or 20 minutes), and it lists the restaurants inside the ring. You can sort them: closest, best overall (stars, but a 4.9 from a dozen people doesn't beat a 4.7 from thousands), most reviewed, hidden gems, best food, best value, or just the best dishes around. Where you are isn't stored. When it asks Google what's around, it sends a grid point near the pin, not the pin itself.
+
+Google asks reviewers a few questions about their visit: scores for food, service and atmosphere, what they spent, how loud it was, how long they waited. Each restaurant's page adds those up under "The place". Price is also shown in "usuals", a unit I made up: one usual is what a meal for one typically costs at the places read nearby, so 0.7 is cheap for the area and 1.8 is a splurge, in any city or currency.
 
 ## Running your own
 

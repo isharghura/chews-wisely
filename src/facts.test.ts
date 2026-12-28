@@ -35,7 +35,7 @@ test("reviewers' answers are boiled down, and thin ones are left out", () => {
   assert.equal(f.meal, null);
   assert.equal(f.patio, 1);
   // Nothing to go on gives nothing, not zeros.
-  assert.deepEqual(factsOf([review({})]), { booking: null, dogs: { yes: 0, no: 0 }, food: null, service: null, atmosphere: null, spend: null, noise: null, wait: null, parking: null, meal: null, patio: 0 });
+  assert.deepEqual(factsOf([review({})]), { booking: null, dogs: { yes: 0, no: 0 }, worth: { yes: 0, no: 0 }, food: null, service: null, atmosphere: null, spend: null, noise: null, wait: null, parking: null, meal: null, patio: 0 });
 });
 
 test("the usual needs three places, and prices are measured against it", () => {
@@ -51,6 +51,10 @@ test("the usual needs three places, and prices are measured against it", () => {
   assert.equal(valueOf(4.5, spend(50), usual), 4);
   assert.equal(valueOf(4.5, spend(12.5), usual), 5);
   assert.equal(valueOf(null, spend(25), usual), null);
+  // Reviewers calling it good value lifts it a little, calling it pricey drops it. Two mentions hardly count.
+  assert.equal(valueOf(4.5, spend(25), usual, { yes: 18, no: 6 }), 4.66);
+  assert.equal(valueOf(4.5, spend(25), usual, { yes: 1, no: 9 }), 4.3);
+  assert.equal(valueOf(4.5, spend(25), usual, { yes: 2, no: 0 }), 4.6);
 });
 
 test("a few glowing reviews don't beat thousands of good ones", () => {
@@ -109,4 +113,20 @@ test("booking and dogs come from what reviewers wrote", () => {
   assert.deepEqual(f.booking, { answer: "Reservations recommended", n: 2, of: 3 });
   assert.deepEqual(f.dogs, { yes: 2, no: 1 });
   assert.equal(factsOf([r("Lovely.", { reservation: "Walk-ins only" })] as never).booking, null);
+});
+
+test("good value and pricey, as reviewers put it", () => {
+  const r = (text: string) => ({ id: text, rating: 5, text, date: "2026-12-01", author: "A", link: "", images: [], likes: 0 });
+  const f = factsOf([
+    r("Amazing food, generous portions."),
+    r("It's a little pricey, but the portions are huge."),
+    r("Great value for money."),
+    r("Honestly not worth the price."),
+    r("The rib eye was decent but overpriced."),
+    r("It wasn't really worth it."),
+    r("Worth every penny."),
+    r("I'd rather have smaller portions with better taste."),
+    r("Lovely staff."),
+  ] as never).worth;
+  assert.deepEqual(f, { yes: 4, no: 4 });
 });

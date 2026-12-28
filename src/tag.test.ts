@@ -114,7 +114,11 @@ test("with tags kept from an earlier read, counting again needs no model", async
   const a = await rankReviews(place, few, [], { ask, model: "test", tags, onTags: () => void kept++, whys: { "birria taco": "Crisp shells.", flan: "Silky." }, fits });
   assert.equal(calls, 0);
   assert.equal(a.diets, "model");
-  assert.deepEqual(a.dishes.map((d) => d.fits), [{ vegetarian: "n" }, { vegetarian: "y", dairy: "n" }]);
+  // Kept notes go past the name rules again: birria is meat, and a vegetarian dish with dairy isn't vegan.
+  assert.deepEqual(a.dishes.map((d) => d.fits), [
+    { vegetarian: "n", vegan: "n", pescatarian: "n" },
+    { vegetarian: "y", dairy: "n", vegan: "n", pescatarian: "y", pork: "y" },
+  ]);
 
   // A count from before diets existed asks once, about the dishes, and nothing else.
   const asked: string[] = [];

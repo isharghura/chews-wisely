@@ -26,17 +26,18 @@ You can also set a diet (vegetarian, vegan, pescatarian, halal, gluten-free, dai
 
 ## Running your own
 
-The public site runs entirely on free tiers, which means it can only read so many new restaurants: about 80 a month (SerpApi's free plan) and roughly a dozen a day (Cloudflare's free AI allowance, which resets at midnight UTC). If it's run out, or you'd just like your own, it takes about ten minutes. You need Node 24, a free Cloudflare account and a free SerpApi key.
+The public site runs entirely on free tiers, which means it can only read so many new restaurants: about 80 a month (SerpApi's free plan) and roughly a dozen a day (Cloudflare's free AI allowance, which resets at midnight UTC, sometimes a few hours late). If it's run out, or you'd just like your own, it takes about ten minutes. You need Node 24, a free Cloudflare account and a free SerpApi key.
 
 ```
 git clone https://github.com/isharghura/chews-wisely
 cd chews-wisely
 npm install
+npx wrangler login
 npm run db:migrate:local
 npm run dev
 ```
 
-That gets you the site locally with a made-up example restaurant. To search real places, make a file called `.dev.vars` with your key in it:
+That gets you the site locally with a made-up example restaurant. The login is there because the AI runs on Cloudflare even when everything else is on your machine, so local reads come out of your account's daily allowance too. To search real places, make a file called `.dev.vars` with your key in it:
 
 ```
 SERPAPI_KEY=your-key
@@ -55,9 +56,12 @@ npm run db:migrate:remote
 npx wrangler pages project create my-chews --production-branch main
 npx wrangler pages deploy --project-name my-chews
 npx wrangler pages secret put SERPAPI_KEY --project-name my-chews
+npx wrangler pages deploy --project-name my-chews
 ```
 
-If you're changing how the reading or ranking works, you don't have to burn real requests. Run `node scripts/try/fake-source.mjs` and add `SOURCE_URL=http://127.0.0.1:8793/search.json` to `.dev.vars`, and it'll use the practice reviews in `fixtures/` (I wrote those, they're not real reviews).
+The second deploy isn't a typo. Pages only picks up a new secret on the next deploy, and until then the site says search isn't switched on. I found that out the slow way.
+
+If you're changing how the reading or ranking works, you don't have to burn real requests. Run `node scripts/try/fake-source.mjs` and add `SOURCE_URL=http://127.0.0.1:8793/search.json` to `.dev.vars`, and it'll use the practice reviews in `fixtures/` (I wrote those, they're not real reviews). `SERPAPI_KEY` still has to be set to something for search to switch on, but any value will do.
 
 `npm test` runs the tests.
 

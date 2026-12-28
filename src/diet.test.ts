@@ -123,6 +123,19 @@ test("every dish gets its notes, with or without the model", async () => {
   assert.equal(dishes[1].fits?.halal, undefined);
   assert.equal(dishes[1].fits?.pork, "y");
 
+  // A dropped request gets a second go.
+  let goes = 0;
+  const flaky = async () => {
+    if (!goes++) throw new Error("busy");
+    return { dishes: [{ ...NOTHING, id: 1, meat: "yes", pork: "yes" }, { ...NOTHING, id: 2, meat: "yes" }] };
+  };
+  assert.equal(await noteDiets(flaky, place, [dish("Miso black"), dish("Chicken karaage")], []), true);
+  assert.equal(goes, 2);
+  // The day's allowance is gone: no point asking twice.
+  goes = 0;
+  assert.equal(await noteDiets(async () => { goes++; throw new Error("you have used up your daily free allocation of 10,000 neurons"); }, place, [dish("Miso black")], []), false);
+  assert.equal(goes, 1);
+
   // The model is out: names only, and the caller is told.
   const again = [dish("Miso black"), dish("Chicken karaage")];
   assert.equal(await noteDiets(async () => { throw new Error("out"); }, place, again, []), false);

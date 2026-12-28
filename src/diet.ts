@@ -24,6 +24,12 @@ const MEAT = any(
 // Words for a cut or a shape, which kitchens also make from plants: cauliflower wings, mushroom shawarma.
 const MEAT_SHAPE = any("steak|ribs?|wings?|sausages?|meatballs?|shawarma|kebabs?|kabobs?|kebaps?|gyros?|donair|doner|karaage|hot ?dogs?|carbonara|bolognese|souvlaki");
 const PLANT = any("tofu|cauliflower|jackfruit|seitan|tempeh|beyond|impossible|plant[- ]based|mock|soy|paneer|halloumi|falafel|mushrooms?|eggplant|aubergine|chickpeas?|lentils?");
+// Meat the name doesn't mention: ham under eggs benedict, bacon in a club or a cobb, beef stock in
+// French onion soup. A plant or fish word in the name ("mushroom benedict", "salmon benedict") means
+// it's some other version, and then the name settles nothing.
+const HIDDEN_MEAT = any("benedict|benny|club sandwich|clubhouse|cobb|french onion");
+const HIDDEN_PORK = any("benedict|benny|club sandwich|clubhouse|cobb");
+const OTHER_VERSION = any("florentine|veggie|vegetarian|vegan|avocado|spinach|tomato");
 const FISH = any(
   "fish|salmon|tuna|shrimps?|prawns?|crab|lobster|oysters?|clams?|mussels?|scallops?|squid|calamari|octopus|anchov(y|ies)|sardines?|cod|halibut|trout|eel|unagi|sashimi|seafood|caviar|roe|ceviche|poke|haddock|tilapia|mackerel|snapper|sea bass|takoyaki|nigiri|tobiko|ebi|pickerel|walleye|crawfish|conch",
 );
@@ -64,16 +70,18 @@ export function fromName(name: string): Fits {
   if (/\bnut[- ]free\b/.test(s)) out.nuts = "y";
   if (/\bhalal\b/.test(s)) out.halal = "y";
 
-  const meat = MEAT.test(s) || (MEAT_SHAPE.test(s) && !PLANT.test(s));
   const fish = FISH.test(s);
+  const usual = !PLANT.test(s) && !fish && !OTHER_VERSION.test(s);
+  const meat = MEAT.test(s) || (MEAT_SHAPE.test(s) && !PLANT.test(s)) || (HIDDEN_MEAT.test(s) && usual);
+  const pork = PORK.test(s) || (HIDDEN_PORK.test(s) && usual);
   const no = (diet: Diet, when: boolean) => {
     if (when && out[diet] !== "y") out[diet] = "n";
   };
   no("vegetarian", meat || fish);
   no("vegan", meat || fish || DAIRY.test(s) || EGG.test(s) || HONEY.test(s));
   no("pescatarian", meat);
-  no("pork", PORK.test(s));
-  no("halal", PORK.test(s) || DRINK.test(s));
+  no("pork", pork);
+  no("halal", pork || DRINK.test(s));
   no("dairy", DAIRY.test(s));
   no("gluten", GLUTEN.test(s));
   no("nuts", NUTS.test(s));
@@ -218,6 +226,8 @@ export async function noteDiets(ask: Ask, place: Place, dishes: Dish[], reviews:
       // names only
     }
   }
+  // Notes kept from an earlier count go past the name rules again, so a rule added since still applies.
+  for (const d of dishes) if (d.fits) d.fits = settle(d.name, d.fits);
   fresh.forEach((d, i) => (d.fits = settle(d.name, answers.get(i))));
   if (halalSaid(reviews) >= 2) {
     for (const d of dishes) if (d.fits && d.fits.halal === undefined && d.fits.pork !== "n") d.fits.halal = "y";

@@ -82,6 +82,22 @@ test("the model says what's in a dish, and the diets follow", () => {
   assert.match(dietPrompt(place, ["Miso black", "Zangi"]), /1\. Miso black\n2\. Zangi$/);
 });
 
+test("meat the name doesn't mention", () => {
+  // The model called eggs benedict vegetarian. It sits on ham.
+  const benny = settle("Eggs benedict", { vegetarian: "y", pescatarian: "y", pork: "y", halal: "y" });
+  assert.equal(benny.vegetarian, "n");
+  assert.equal(benny.pork, "n");
+  assert.equal(benny.halal, "n");
+  assert.equal(fromName("Club sandwich").pork, "n");
+  assert.equal(fromName("French onion soup").vegetarian, "n");
+  assert.equal(fromName("French onion soup").pork, undefined);
+  // Another version of the dish: the name settles nothing about meat.
+  assert.equal(fromName("Smoked salmon benedict").pescatarian, undefined);
+  assert.equal(fromName("Smoked salmon benedict").vegetarian, "n");
+  assert.equal(fromName("Mushroom benedict").vegetarian, undefined);
+  assert.equal(fromName("Eggs florentine benedict").pork, undefined);
+});
+
 test("allergies get a higher bar than the model's word", () => {
   // Nuts hide in too much. The model can say a dish has them, never that it doesn't.
   assert.equal(settle("Butter chicken", { nuts: "y" }).nuts, undefined);

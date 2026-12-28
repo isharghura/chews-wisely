@@ -147,7 +147,7 @@ function dietPicker(onChange) {
         } }),
         d.name,
       ))),
-    h("p", { class: "fine" }, "Kept on this device, nowhere else. With a diet on, dishes that don't fit are greyed out and the pick becomes the best one that does."),
+    h("p", { class: "fine" }, "Kept on this device, nowhere else. With a diet on, every dish gets a mark for whether it fits, and the pick becomes the best one that does."),
   );
   box.addEventListener("toggle", () => (dietOpen = box.open));
   return box;
@@ -980,15 +980,25 @@ function googleLine(d) {
   return h("p", { class: "google" }, `\u201c${d.google.keyword}\u201d comes up in ${plural(d.google.mentions, "Google review")} overall.`);
 }
 
+/** What kind of thing it is, when it's praised but isn't a dish to build a meal on. */
+const KIND = { general: "in general", side: "side", sauce: "sauce", drink: "drink" };
+
+/** The dishes the pick is weighed against. Sides and sauces only count when there is nothing else. */
+const rivals = (a) => (a.dishes[0]?.extra ? a.dishes : a.dishes.filter((d) => !d.extra));
+
 function pick(a, best = null) {
-  const [first, second] = a.dishes;
+  const [first, second] = rivals(a);
   const top = best?.dish ?? first;
   const verdict =
+    // Only a side or a sauce fits: say so, or it reads as if that's what the place is known for.
+    best?.aside ? [h("b", null, best.fit.state === "y" ? "The best fit for you." : "Your best bet."), ` None of the dishes ahead of it ${best.fit.state === "y" ? "fit" : "could fit"}. Most people get the ${lowerFirst(first.name)}.`]
     // Moved up by a diet: say where it really stands, and what everyone else orders.
-    best && best.index > 0 ? [h("b", null, best.fit.state === "y" ? "The best fit for you." : "Your best bet."), ` Number ${best.index + 1} overall. Most people get the ${lowerFirst(first.name)}.`]
+    : best && best.index > 0 ? [h("b", null, best.fit.state === "y" ? "The best fit for you." : "Your best bet."), ` Number ${best.index + 1} overall. Most people get the ${lowerFirst(first.name)}.`]
     : a.verdict === "clear" ? [h("b", null, "Clear winner."), second ? " Nothing else comes close." : ""]
-    : a.verdict === "close" ? [h("b", null, "Close call"), ` with the ${lowerFirst(second.name)}.`]
+    : a.verdict === "close" && second ? [h("b", null, "Close call"), ` with the ${lowerFirst(second.name)}.`]
     : [h("b", null, "A soft pick."), " Few reviews here name dishes, so take it lightly."];
+  // Something that isn't a dish got more praise than the pick did. Leaving that out would be a fib.
+  const ahead = top === first && !top.extra ? a.dishes.filter((d) => d.extra && backers(d) > backers(top)).sort((x, y) => backers(y) - backers(x))[0] : null;
   const [hero, ...rest] = top.photos;
   return h("section", { class: "pick" },
     h("p", { class: "label" }, "Get the"),
@@ -997,6 +1007,9 @@ function pick(a, best = null) {
     best && h("p", { class: `fit ${FIT_CLASS[best.fit.state]}` }, best.fit.state === "y" ? `${best.fit.note}.` : `${best.fit.note}. Ask before you order.`),
     hero && h("button", { class: "shot", type: "button", "aria-label": `Photo from a review that mentions ${top.name}`, onclick: () => openViewer(top.photos, 0) }, img(hero.url, 1000, ".shot")),
     h("div", { class: "count" }, h("div", { class: "n" }, n(backers(top))), praise(top, a.reviewsRead)),
+    ahead && h("p", { class: "google" }, ahead.extra === "general"
+      ? `${plural(backers(ahead), "review")} just ${backers(ahead) === 1 ? "praises" : "praise"} the ${lowerFirst(ahead.name)}, without naming a dish. This is the one named most.`
+      : `The ${lowerFirst(ahead.name)} gets more praise (${n(backers(ahead))}), but it's a ${KIND[ahead.extra]}.`),
     googleLine(top),
     top.why && h("p", { class: "why" }, top.why),
     quoteList(top.quotes, 3),
@@ -1006,8 +1019,9 @@ function pick(a, best = null) {
 }
 
 function rankRow(d, pos, a, fit = null) {
-  const most = a.dishes[0].fans || 1;
-  const li = h("li");
+  // The longest bar belongs to whatever got the most praise, which isn't always the pick.
+  const most = Math.max(1, ...a.dishes.map((x) => x.fans));
+  const li = h("li", { "data-pos": pos });
   const more = h("div", { class: "more", hidden: true });
   const row = h("button", { class: "row", type: "button", "aria-expanded": "false", onclick: () => {
     const open = more.hidden;
@@ -1027,7 +1041,7 @@ function rankRow(d, pos, a, fit = null) {
   } },
     h("span", { class: "pos" }, pos),
     h("span", { class: "txt" },
-      h("span", { class: "name" }, d.name),
+      h("span", { class: "name" }, d.name, d.extra && pos === "" && h("span", { class: "kind" }, KIND[d.extra])),
       fit && h("span", { class: `fitnote ${FIT_CLASS[fit.state]}` }, fit.note),
       h("span", { class: "stat" }, h("b", null, n(d.fans)), h("span", { class: "meter", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(6, (d.fans / most) * 100)}%` })), d.fans === 1 ? "praises it" : "praise it"),
       d.quotes[0] && h("span", { class: "peek" }, `\u201c${d.quotes[0].text}\u201d`),
@@ -1037,17 +1051,6 @@ function rankRow(d, pos, a, fit = null) {
   row.querySelector("img")?.classList.add("thumb");
   li.append(row, more);
   return li;
-}
-
-function forTwo(t) {
-  const the = (s) => `the ${lowerFirst(s)}`;
-  const parts = [];
-  if (t.start) parts.push(`start with ${the(t.start)}`);
-  if (t.mains.length === 2) parts.push(`split ${the(t.mains[0])} and ${the(t.mains[1])}`);
-  else if (t.mains.length === 1) parts.push(`share ${the(t.mains[0])}`);
-  if (t.finish) parts.push(`finish with ${the(t.finish)}`);
-  const text = parts.length > 2 ? `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}` : parts.join(" and ");
-  return text[0].toUpperCase() + text.slice(1) + ".";
 }
 
 /** Straight-line metres between two points. */
@@ -1194,15 +1197,25 @@ function showAnalysis(a, canRefresh = false, more = null) {
     ? h("span", null, "These reviews were read a while ago. ", h("button", { type: "button", onclick: () => read(place, false, view) }, "Read them again"), ".")
     : null;
 
+  // Dishes are ranked. Sides, sauces, drinks and praise for "the sushi" in general are listed after them.
+  const main = top ? rivals(a) : [];
+  const aside = a.dishes.filter((d) => !main.includes(d));
   // With a diet on, the pick is the best dish that fits it, and the rest say how they sit.
   const diets = myDiet();
-  const best = diets.length && top ? bestFit(a.dishes, diets) : null;
+  const fromAside = diets.length && top ? bestFit(aside, diets) : null;
+  const best = diets.length && top ? (bestFit(main, diets) ?? (fromAside && { ...fromAside, aside: true })) : null;
   const shown = best?.dish ?? top;
-  const others = a.dishes.map((d, i) => ({ d, pos: i + 1 })).filter((x) => x.d !== shown);
-  const fitsTwo = !diets.length || (a.forTwo && [a.forTwo.start, ...a.forTwo.mains, a.forTwo.finish].filter(Boolean).every((name) => {
-    const d = a.dishes.find((x) => x.name === name);
-    return d && fitOf(d, diets).state !== "n";
-  }));
+  const others = main.map((d, i) => ({ d, pos: i + 1, fit: diets.length ? fitOf(d, diets) : null })).filter((x) => x.d !== shown);
+  // Four more is enough to choose from. With a diet on, anything further down that fits stays in view.
+  const early = others.filter((x, i) => i < 4 || x.fit?.state === "y");
+  const late = others.filter((x) => !early.includes(x));
+  const list = h("ol", { class: "rank" }, early.map((x) => rankRow(x.d, x.pos, a, x.fit)));
+  const all = late.length > 0 && h("button", { class: "all", type: "button", onclick: () => {
+    list.append(...late.map((x) => rankRow(x.d, x.pos, a, x.fit)));
+    // Back in rank order, now that the ones held back are in.
+    [...list.children].sort((x, y) => x.dataset.pos - y.dataset.pos).forEach((li) => list.append(li));
+    all.remove();
+  } }, `Show ${late.length === 1 ? "one more" : `${late.length} more`}`);
   const talk = diets.map((d) => ({ d, said: a.dietTalk?.[d.id] })).filter((x) => x.said);
 
   paint(
@@ -1213,11 +1226,16 @@ function showAnalysis(a, canRefresh = false, more = null) {
     top
       ? pick(a, best)
       : h("p", { class: "note" }, h("strong", null, "No clear dish here. "), `We read ${plural(a.reviewsRead, "review")} and people mostly talk about the place, not what they ate.`),
+    thePlace(more),
     others.length > 0 && h("section", null,
-      h("h2", { class: "label" }, best?.index > 0 ? "Everything else, in order" : "Then, in order"),
-      h("ol", { class: "rank" }, others.map(({ d, pos }) => rankRow(d, pos, a, diets.length ? fitOf(d, diets) : null))),
-      diets.length > 0 && h("p", { class: "fine" }, DIET_WARNING, a.diets === "names" || !a.diets ? " For this place they go by the names alone so far, which is why so many read as can't tell." : ""),
+      h("h2", { class: "label" }, best && (best.aside || best.index > 0) ? "The dishes, in order" : "Then, in order"),
+      list, all,
     ),
+    aside.some((d) => d !== shown) && h("section", null,
+      h("h2", { class: "label" }, "Also praised"),
+      h("ol", { class: "rank" }, aside.filter((d) => d !== shown).map((d) => rankRow(d, "", a, diets.length ? fitOf(d, diets) : null))),
+    ),
+    diets.length > 0 && a.dishes.length > 1 && h("p", { class: "fine" }, DIET_WARNING, a.diets === "names" || !a.diets ? " For this place they go by the names alone so far, which is why so many read as can't tell." : ""),
     diets.length > 0 && top && h("section", null,
       h("h2", { class: "label" }, "What reviewers say"),
       talk.length
@@ -1227,7 +1245,6 @@ function showAnalysis(a, canRefresh = false, more = null) {
           ])
         : h("p", { class: "said" }, `None of the ${n(a.reviewsRead)} reviews read here ${diets.length > 1 ? "bring up any of your diets" : `bring up ${diets[0].talk}`}.`),
     ),
-    a.forTwo && fitsTwo && h("section", null, h("h2", { class: "label" }, "Order for two"), h("p", { class: "two" }, forTwo(a.forTwo))),
     a.skip.length > 0 && h("section", { class: "bad" }, h("h2", { class: "label" }, "Skip"),
       h("ul", { class: "skip" }, a.skip.map((d) =>
         h("li", null,
@@ -1240,7 +1257,6 @@ function showAnalysis(a, canRefresh = false, more = null) {
     a.tips.length > 0 && h("section", null, h("h2", { class: "label" }, "Know before you go"),
       h("ul", { class: "tips" }, a.tips.map((t) => h("li", null, t.text, t.count > 1 && h("span", null, plural(t.count, "review"))))),
     ),
-    thePlace(more),
     !top && a.photos.length > 0 && h("section", null, h("h2", { class: "label" }, "From reviewers"), photoStrip(a.photos, place.name)),
     h("div", { class: "method" },
       // How much of the place's reviews this is, drawn, so nobody takes a sample for the whole.

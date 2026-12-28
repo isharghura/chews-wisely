@@ -2,7 +2,7 @@
 
 import { dietTalk, noteDiets } from "./diet.ts";
 import { families } from "./family.ts";
-import { buildDishes, forTwo, namesByKey, placePhotos, specific, verdict } from "./rank.ts";
+import { buildDishes, namesByKey, placePhotos, specific, verdict } from "./rank.ts";
 import { fetchReviews, type Source, type Spend } from "./serp.ts";
 import { groupTips, tagReviews, writeWhy, type Ask } from "./tag.ts";
 import { dishKey } from "./text.ts";
@@ -16,7 +16,7 @@ export type Progress =
 export const REVIEWS_WANTED = 100;
 
 /** Goes up whenever the counting changes enough that places already read should be counted again. */
-export const VERSION = 8;
+export const VERSION = 9;
 
 /** Goes up when the prompt that tags reviews changes, so tags from the old prompt aren't reused. */
 export const TAGS_VERSION = 1;
@@ -121,7 +121,7 @@ export async function rankReviews(
   const { groups, heads } = families(names, topics);
   const tipList = tags.tipList ?? [];
 
-  const { dishes, skip } = buildDishes(reviews, votes, groups, topics, now, heads);
+  const { dishes, skip } = buildDishes(reviews, votes, groups, topics, now, heads, place);
   for (const d of dishes) d.why = deps.whys?.[dishKey(d.name)] ?? d.why;
   await writeWhy(deps.ask, place, dishes);
   for (const d of [...dishes, ...skip]) {
@@ -142,7 +142,6 @@ export async function rankReviews(
     dishes,
     skip,
     tips: tipList,
-    forTwo: forTwo(dishes),
     diets: noted ? "model" : "names",
     dietTalk: dietTalk(reviews),
     photos: placePhotos(reviews, taken),

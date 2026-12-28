@@ -199,7 +199,7 @@ export function factsOf(reviews: Review[]): Facts {
 }
 
 /** Goes up when the summary's shape changes. Old ones are rebuilt from what is already saved. */
-export const SUMMARY_VERSION = 5;
+export const SUMMARY_VERSION = 6;
 
 export type Summary = {
   v: number;
@@ -214,7 +214,8 @@ export function summarize(analysis: Analysis, reviews: Review[]): Summary {
     v: SUMMARY_VERSION,
     read: analysis.reviewsRead,
     // Three would do for the list of best dishes. Eight, so a diet can still find one that fits.
-    dishes: analysis.dishes.slice(0, 8).map((d) => ({ name: d.name, backers: d.fans + (d.general?.fans ?? 0), score: d.score, photo: d.photos[0]?.url ?? null, fits: d.fits ?? fromName(d.name) })),
+    // Sides, sauces and "the sushi" stay on the place's own page: nobody crosses town for garlic sauce.
+    dishes: (analysis.dishes.some((d) => !d.extra) ? analysis.dishes.filter((d) => !d.extra) : analysis.dishes).slice(0, 8).map((d) => ({ name: d.name, backers: d.fans + (d.general?.fans ?? 0), score: d.score, photo: d.photos[0]?.url ?? null, fits: d.fits ?? fromName(d.name) })),
     facts: factsOf(reviews),
   };
 }

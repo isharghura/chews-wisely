@@ -58,9 +58,17 @@ export type Quote = {
 
 export type Photo = { url: string; link: string | null };
 
+/**
+ * Why a name can't be the answer to "what should I get": it's the whole kitchen ("the sushi" at a
+ * sushi bar), or something that goes with a dish rather than being one.
+ */
+export type Extra = "general" | "side" | "sauce" | "drink";
+
 export type Dish = {
   name: string;
   course: Course;
+  /** Set when reviewers praise it but it shouldn't be the pick. See extraOf in rank.ts. */
+  extra?: Extra;
   /** Reviews that praise it. */
   fans: number;
   /** Of those, the ones that rave or tell you to get it. */
@@ -86,8 +94,6 @@ export type Dish = {
 
 export type Verdict = "clear" | "close" | "thin";
 
-export type ForTwo = { start: string | null; mains: string[]; finish: string | null };
-
 export type Analysis = {
   /** Which way of counting produced this. See VERSION in analyze.ts. */
   version: number;
@@ -99,7 +105,6 @@ export type Analysis = {
   dishes: Dish[];
   skip: Dish[];
   tips: { text: string; count: number }[];
-  forTwo: ForTwo | null;
   /** Reviewer photos to fall back on when a dish has none of its own. */
   photos: Photo[];
   createdAt: string;

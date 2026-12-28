@@ -16,6 +16,8 @@ It finds the restaurant on Google Maps and pulls about 100 reviews, a mix of the
 
 A small AI model on Cloudflare then goes through each review and writes down which dishes it mentions and whether the person liked them. That's the only thing the model does. The counting and ranking is ordinary code in `src/rank.ts` and `src/family.ts`, so the numbers are real counts, and every quote on the page is checked against the review it came from before it's shown. The photos are the ones reviewers posted.
 
+The pick has to be something you can actually order. "Get the sushi" at a sushi bar is no help, and garlic sauce isn't dinner. So praise for the whole kitchen, and for sides, sauces and drinks, is still counted and shown, but under "Also praised", and the pick is the most praised dish with a name. If hardly anyone names one, it leaves the order alone and says the pick is a soft one.
+
 Once a place has been read it's saved for 30 days, so the next person gets it instantly.
 
 The map is [MapLibre](https://maplibre.org) with [OpenFreeMap](https://openfreemap.org) tiles, so there's no map key to set up. You move the map under a pin, pick how far you'd walk (5, 10, 20 or 40 minutes, and the last one is really a short drive), and it lists the restaurants inside the ring. You can sort them: closest, best overall (stars, but a 4.9 from a dozen people doesn't beat a 4.7 from thousands), most reviewed, hidden gems, best food, best value, or just the best dishes around. Where you are isn't stored. When it asks Google what's around, it sends a grid point near the pin, not the pin itself.

@@ -217,6 +217,9 @@ section > .label { margin-bottom: 6px; }
 .meter i { display: block; height: 100%; background: var(--green); border-radius: 3px; }
 .row .peek { margin-top: 7px; color: var(--soft); font-size: 14.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .row .thumb { width: 60px; height: 60px; }
+.row .kind { margin-left: 8px; color: var(--soft); font-size: 13.5px; font-weight: 400; }
+.all { display: block; width: 100%; height: 48px; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; background: none; font-weight: 600; }
+.all:hover { border-color: var(--soft); }
 .more { padding: 0 0 18px 34px; }
 .more .why { margin-top: 0; font-size: 17px; }
 .more .strip { margin-left: -54px; padding-left: 54px; }
@@ -266,7 +269,6 @@ li.open .peek { display: none; }
 .tile .v { display: block; margin-top: 1px; font-size: 17px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
 .tile .fig { display: block; margin-top: 11px; }
 .tile .c { display: block; margin-top: 8px; color: var(--soft); font-size: 13px; }
-.two { font: 19px/1.45 var(--serif); padding: 14px 0 0; border-top: 1px solid var(--line); text-wrap: pretty; }
 
 .method { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--soft); font-size: 13.5px; text-wrap: pretty; }
 .method .gauge { max-width: 220px; margin-bottom: 10px; }

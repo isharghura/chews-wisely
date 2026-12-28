@@ -118,7 +118,7 @@ test("with tags kept from an earlier read, counting again needs no model", async
 
   // A count from before diets existed asks once, about the dishes, and nothing else.
   const asked: string[] = [];
-  const diets: Ask = async (system) => (asked.push(system.slice(0, 12)), { dishes: [{ id: 1, vegetarian: "no" }, { id: 2, vegetarian: "yes", dairy_free: "no" }] });
+  const diets: Ask = async (system) => (asked.push(system.slice(0, 12)), { dishes: [{ id: 1, meat: "yes" }, { id: 2, meat: "no", fish: "no", dairy: "yes" }] });
   const b = await rankReviews(place, few, [], { ask: diets, model: "test", tags, whys: { "birria taco": "Crisp shells.", flan: "Silky." } });
   assert.deepEqual(asked, ["You know how"]);
   assert.equal(b.dishes[1].fits?.dairy, "n");

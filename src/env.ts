@@ -8,6 +8,7 @@ export type Bindings = {
   SOURCE_URL?: string;
   /** Optional: a different Workers AI model. */
   AI_MODEL?: string;
+  DIET_MODEL?: string;
   /** Optional: how many SerpApi requests the site may make per month (default 240 of the free 250). */
   SERP_MONTHLY_CAP?: string;
 };

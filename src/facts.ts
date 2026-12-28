@@ -5,9 +5,13 @@ import { fromName, type Fits } from "./diet.ts";
 import type { Analysis, Review } from "./types.ts";
 
 export type Score = { avg: number; n: number };
-/** The middle answer on a scale ("Quiet, easy to talk"), how many gave it, and out of how many. */
-export type Middle = { answer: string; n: number; of: number };
-export type Spend = { currency: string; typical: number; label: string; n: number };
+/**
+ * The middle answer on a scale ("Quiet, easy to talk"), how many gave it, and out of how many.
+ * `step` of `steps` is where it sits on that scale, counting from 0, so the page can draw it.
+ */
+export type Middle = { answer: string; n: number; of: number; step?: number; steps?: number };
+/** `dist` is the price brackets reviewers picked, cheapest first, with how many picked each. `at` is the one the middle answer falls in. */
+export type Spend = { currency: string; typical: number; label: string; n: number; dist?: { label: string; n: number }[]; at?: number };
 
 export type Facts = {
   food: Score | null;
@@ -47,6 +51,13 @@ export function spendOf(text: string): { currency: string; amount: number } | nu
   return { currency, amount: (low + high) / 2 };
 }
 
+/** The two ends of a bracket: "CA$20–30" is 20 to 30, and "CA$100+" has no top. */
+function bounds(label: string): [number, number] | null {
+  const nums = label.replace(/,/g, "").match(/\d+(?:\.\d+)?/g)?.map(Number);
+  if (!nums?.length) return null;
+  return [nums[0], nums.length > 1 ? nums[1] : label.includes("+") ? Infinity : nums[0]];
+}
+
 function score(reviews: Review[], key: string): Score | null {
   const all = reviews.map((r) => r.details?.[key]).filter((v): v is number => typeof v === "number" && v >= 1 && v <= 5);
   if (all.length < ENOUGH_SCORES) return null;
@@ -54,7 +65,7 @@ function score(reviews: Review[], key: string): Score | null {
 }
 
 /** The middle answer when the answers have an order (quiet to loud, no wait to a long one). */
-function middle(reviews: Review[], key: string, rank: (answer: string) => number | null): Middle | null {
+function middle(reviews: Review[], key: string, rank: (answer: string) => number | null, steps: number, stepOf: (at: number) => number = (at) => at): Middle | null {
   const all = reviews
     .map((r) => r.details?.[key])
     .filter((v): v is string => typeof v === "string")
@@ -63,7 +74,7 @@ function middle(reviews: Review[], key: string, rank: (answer: string) => number
     .sort((a, b) => a.at - b.at);
   if (all.length < ENOUGH_ANSWERS) return null;
   const mid = all[Math.floor((all.length - 1) / 2)];
-  return { answer: mid.answer, n: all.filter((a) => a.at === mid.at).length, of: all.length };
+  return { answer: mid.answer, n: all.filter((a) => a.at === mid.at).length, of: all.length, step: Math.min(steps - 1, stepOf(mid.at)), steps };
 }
 
 const NOISE = ["very quiet", "quiet", "moderate", "loud", "very loud"];
@@ -82,6 +93,9 @@ const waitRank = (a: string) => {
   const nums = s.match(/\d+/g);
   return nums ? Number(nums.at(-1)) : null;
 };
+
+/** Five steps for the page: no wait, up to 10 minutes, up to 30, up to an hour, longer. */
+const waitStep = (minutes: number) => (minutes <= 0 ? 0 : minutes <= 10 ? 1 : minutes <= 30 ? 2 : minutes <= 60 ? 3 : 4);
 
 const parkingRank = (a: string) => {
   const s = a.toLowerCase();
@@ -118,7 +132,22 @@ export function factsOf(reviews: Review[]): Facts {
   const currency = [...byCurrency].sort((a, b) => b[1] - a[1])[0]?.[0];
   const mine = spends.filter((s) => s.currency === currency).sort((a, b) => a.amount - b.amount);
   const mid = mine[Math.floor((mine.length - 1) / 2)];
-  const spend = mine.length >= ENOUGH_ANSWERS ? { currency: currency!, typical: mid.amount, label: mid.label, n: mine.length } : null;
+  // The brackets people picked, cheapest first, so the page can show the spread and not only the middle.
+  // Google has changed its brackets over the years, so "$30–40" and "$30–50" turn up for the same
+  // place. A bracket that sits inside a wider one people also picked is counted with the wider one.
+  const brackets = new Map<string, { label: string; low: number; high: number; n: number }>();
+  for (const s of mine) {
+    const range = bounds(s.label);
+    if (range) brackets.set(s.label, { label: s.label, low: range[0], high: range[1], n: (brackets.get(s.label)?.n ?? 0) + 1 });
+  }
+  const all = [...brackets.values()];
+  const inside = (b: (typeof all)[number], o: (typeof all)[number]) => o !== b && o.low <= b.low && o.high >= b.high && (o.low < b.low || o.high > b.high);
+  const wide = all.filter((b) => !all.some((o) => inside(b, o))).sort((a, b) => a.low - b.low || a.high - b.high);
+  for (const b of all) if (!wide.includes(b)) wide.find((o) => inside(b, o))!.n += b.n;
+  const at = mid ? wide.findIndex((b) => b.low <= mid.amount && mid.amount <= b.high) : -1;
+  const spend = mine.length >= ENOUGH_ANSWERS
+    ? { currency: currency!, typical: mid.amount, label: mid.label, n: mine.length, dist: wide.map(({ label, n }) => ({ label, n })), ...(at >= 0 ? { at } : {}) }
+    : null;
 
   // Meal: only worth saying when one meal is most of the visits.
   const meals = new Map<string, number>();
@@ -161,16 +190,16 @@ export function factsOf(reviews: Review[]): Facts {
     service: score(reviews, "service"),
     atmosphere: score(reviews, "atmosphere"),
     spend,
-    noise: middle(reviews, "noise_level", noiseRank),
-    wait: middle(reviews, "wait_time", waitRank),
-    parking: middle(reviews, "parking_space", parkingRank),
+    noise: middle(reviews, "noise_level", noiseRank, NOISE.length),
+    wait: middle(reviews, "wait_time", waitRank, 5, waitStep),
+    parking: middle(reviews, "parking_space", parkingRank, 3),
     meal,
     patio: reviews.filter((r) => /outdoor|patio|terrace/i.test(String(r.details?.seating_type ?? ""))).length,
   };
 }
 
 /** Goes up when the summary's shape changes. Old ones are rebuilt from what is already saved. */
-export const SUMMARY_VERSION = 4;
+export const SUMMARY_VERSION = 5;
 
 export type Summary = {
   v: number;

@@ -3,7 +3,7 @@
 // source can replace this file without touching anything else.
 
 import { clean } from "./text.ts";
-import type { Place, Review, Topic } from "./types.ts";
+import type { Details, Place, Review, Topic } from "./types.ts";
 
 const SERPAPI = "https://serpapi.com/search.json";
 
@@ -77,13 +77,50 @@ export function aboutOf(r: Json): Record<string, string[]> {
 
 /** Opening hours by day, when the result carries them. Short strings only. */
 export function hoursOf(r: Json): Record<string, string> | undefined {
-  const raw = r.operating_hours;
-  if (!raw || typeof raw !== "object") return undefined;
+  // A search result has { monday: "11 AM–10 PM", ... }. A place's own page has a list of one-day objects.
+  const week = Array.isArray(r.hours) ? r.hours : Array.isArray(r.hours?.week) ? r.hours.week : null;
+  const raw = r.operating_hours && typeof r.operating_hours === "object" ? r.operating_hours : week ? Object.assign({}, ...week.filter((d: unknown) => d && typeof d === "object")) : null;
+  if (!raw) return undefined;
   const out: Record<string, string> = {};
   for (const [day, text] of Object.entries(raw)) {
     if (typeof text === "string" && text.length <= 60 && /^[a-z]{6,9}$/i.test(day)) out[day.toLowerCase()] = text;
   }
   return Object.keys(out).length ? out : undefined;
+}
+
+/** "7 PM" is 19. */
+function hourOf(text: unknown): number | null {
+  const m = typeof text === "string" ? /^(\d{1,2})\s*(am|pm)$/i.exec(text.replace(/\u202f|\u00a0/g, " ").trim()) : null;
+  return m ? (Number(m[1]) % 12) + (m[2].toLowerCase() === "pm" ? 12 : 0) : null;
+}
+
+/** Google's "popular times" graph: for each day, how busy each hour usually is, 0 to 100. */
+export function busyOf(r: Json): Record<string, [number, number][]> | undefined {
+  const graph = r.popular_times?.graph_results;
+  if (!graph || typeof graph !== "object") return undefined;
+  const out: Record<string, [number, number][]> = {};
+  for (const [day, hours] of Object.entries(graph)) {
+    if (!Array.isArray(hours) || !/^[a-z]{6,9}$/i.test(day)) continue;
+    const row: [number, number][] = [];
+    for (const h of hours as Json[]) {
+      const hour = hourOf(h?.time);
+      if (hour !== null && typeof h.busyness_score === "number") row.push([hour, Math.max(0, Math.min(100, Math.round(h.busyness_score)))]);
+    }
+    if (row.length) out[day.toLowerCase()] = row.slice(0, 24);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function parseDetails(json: Json, at: string): Details | null {
+  const r = json.place_results;
+  if (!r || typeof r !== "object") return null;
+  return { at, about: aboutOf(r), hours: hoursOf(r), price: typeof r.price === "string" ? r.price : null, busy: busyOf(r) };
+}
+
+/** Google's page for one place. One request. */
+export async function placeDetails(source: Source, cid: string, at: string, spend?: Spend): Promise<Details | null> {
+  // SerpApi wants the id as a plain number: our short id is its hex form.
+  return parseDetails(await call(source, { engine: "google_maps", data_cid: BigInt(`0x${cid}`).toString() }, spend), at);
 }
 
 function place(r: Json): Place | null {

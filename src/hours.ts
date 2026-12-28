@@ -51,6 +51,24 @@ export function openAt(hours: Record<string, string> | null | undefined, day: nu
   return (on(day - 1) ?? []).some(([a, b]) => minute + DAY >= a && minute + DAY < b);
 }
 
+/** How busy it usually is at that hour, 0 to 100, or null if we don't know. */
+export function busyAt(busy: Record<string, [number, number][]> | null | undefined, day: number, minute: number): number | null {
+  const row = busy?.[DAYS[(day + 7) % 7]];
+  const hit = row?.find(([hour]) => hour === Math.floor(minute / 60));
+  return hit ? hit[1] : null;
+}
+
+/** The busiest hour of the week: which day, what hour. */
+export function peak(busy: Record<string, [number, number][]> | null | undefined): { day: string; hour: number } | null {
+  let best: { day: string; hour: number; score: number } | null = null;
+  for (const [day, row] of Object.entries(busy ?? {})) {
+    for (const [hour, score] of row) if (!best || score > best.score) best = { day, hour, score };
+  }
+  return best && best.score > 0 ? { day: best.day, hour: best.hour } : null;
+}
+
+export const dayName = (day: number) => DAYS[(day + 7) % 7];
+
 /** The day of the week and minute of the day right now in a time zone such as "America/Toronto". */
 export function localNow(zone: string | undefined, at = new Date()): { day: number; minute: number } | null {
   if (!zone) return null;

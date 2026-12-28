@@ -21,6 +21,17 @@ export type Place = {
   about?: Record<string, string[]>;
 };
 
+/** What Google's page for one place adds to a search result. Fetched once per read, one request. */
+export type Details = {
+  /** When it was fetched. */
+  at: string;
+  about: Record<string, string[]>;
+  hours?: Record<string, string>;
+  price: string | null;
+  /** How busy it usually is: for each day name, [hour of the day, 0 to 100] pairs. */
+  busy?: Record<string, [number, number][]>;
+};
+
 export type Review = {
   id: string;
   rating: number | null;

@@ -79,11 +79,27 @@ const store = {
   },
 };
 
-function remember(place, topDish) {
-  const slug = place.slug ?? slugOf(place);
-  const mine = store.get("cw:recent", []).filter((p) => p.cid !== place.cid);
-  mine.unshift({ cid: place.cid, slug, name: place.name, address: place.address, thumbnail: place.thumbnail, topDish: topDish ?? null });
-  store.set("cw:recent", mine.slice(0, 6));
+/** What a list needs to show a place again later: who it is, and its dishes with their diet notes. */
+function entryOf(place, a = null) {
+  const dishes = a ? rivals(a).slice(0, 8).map((d) => ({ name: d.name, fits: d.fits })) : [];
+  return { cid: place.cid, slug: place.slug ?? slugOf(place), name: place.name, address: place.address, type: place.type ?? null, thumbnail: place.thumbnail, topDish: a?.dishes[0]?.name ?? null, dishes };
+}
+
+function remember(place, a) {
+  const entry = entryOf(place, a);
+  store.set("cw:recent", [entry, ...store.get("cw:recent", []).filter((p) => p.cid !== place.cid)].slice(0, 6));
+  // A saved place keeps up with its latest read.
+  const saved = store.get("cw:saved", []);
+  if (saved.some((p) => p.cid === place.cid)) store.set("cw:saved", saved.map((p) => (p.cid === place.cid ? entry : p)));
+}
+
+// Places you want to try. A list on this phone, no account behind it.
+const isSaved = (cid) => store.get("cw:saved", []).some((p) => p.cid === cid);
+function toggleSaved(entry) {
+  const saved = store.get("cw:saved", []);
+  const had = saved.some((p) => p.cid === entry.cid);
+  store.set("cw:saved", had ? saved.filter((p) => p.cid !== entry.cid) : [entry, ...saved].slice(0, 40));
+  return !had;
 }
 
 // ---------- My diet
@@ -206,6 +222,28 @@ const stars = (p) => (p.rating ? `${p.rating.toFixed(1)} on Google` : null);
 
 const rated = (p) => (p.rating ? `${p.rating.toFixed(1)}${p.reviews ? ` (${n(p.reviews)})` : ""}` : null);
 
+/** The town out of a street address: "374 Elgin St, Ottawa, ON K2P 1N1, Canada" is Ottawa. */
+function cityOf(address) {
+  const parts = (address ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  // Find the part with the postcode in it. The town is in there too ("Sydney NSW 2000"), or just before ("Ottawa, ON K2P 1N1").
+  const i = parts.findLastIndex((x, k) => k > 0 && /\d/.test(x));
+  if (i < 0) return parts[1];
+  const left = parts[i].split(/\s+/).filter((w) => !/\d/.test(w) && !/^[A-Z]{1,3}$/.test(w)).join(" ");
+  return left || (i > 1 ? parts[i - 1] : null);
+}
+
+/** "Get the …" for a list row. With a diet on, it's the most praised dish that fits, same as on the place's own page. */
+function getLine(p) {
+  const diets = myDiet();
+  if (diets.length && p.dishes?.length) {
+    const best = bestFit(p.dishes, diets);
+    if (!best) return h("div", { class: "nofit" }, "Nothing praised here fits your diet");
+    return h("div", { class: "get" }, `Get the ${lowerFirst(best.dish.name)}`, best.fit.state !== "y" && h("span", null, " (can't tell if it fits)"));
+  }
+  return p.topDish && h("div", { class: "get" }, `Get the ${lowerFirst(p.topDish)}`);
+}
+
 /** One row in a list of places. `lead` goes first on the second line, for whatever the list is sorted by. */
 const placeRow = (p, lead) =>
   h("li", { "data-cid": p.cid },
@@ -213,10 +251,16 @@ const placeRow = (p, lead) =>
       p.thumbnail ? img(p.thumbnail, 160) : h("div", { class: "thumb" }),
       h("div", { class: "txt" },
         h("div", { class: "name" }, p.name),
-        // On the map the address is no help, you can see where it is. The rating and the kind of place say more.
-        h("div", { class: "where" }, (p.walk ? [lead, rated(p), p.type, lead ? null : p.spend] : [p.address, stars(p)]).filter(Boolean).join(" · ")),
+        h("div", { class: "where" }, (
+          // On the map the address is no help, you can see where it is. The rating and the kind of place say more.
+          p.walk ? [lead, rated(p), p.type, lead ? null : p.spend]
+          // A place you've already been to the page of: what it is and which town is enough.
+          : p.brief ? [p.type, cityOf(p.address) ?? p.address]
+          // Search results keep the whole address, to tell two branches apart.
+          : [p.address, stars(p)]
+        ).filter(Boolean).join(" · ")),
         p.closed ? h("div", { class: "shut" }, "Temporarily closed") : p.open === false && h("div", { class: "shut" }, "Closed right now"),
-        p.topDish && h("div", { class: "get" }, `Get the ${lowerFirst(p.topDish)}`),
+        getLine(p),
       ),
       p.walk ? h("span", { class: "walk" }, `${p.walk} min`) : h("span", { class: "chev", "aria-hidden": "true" }, "›"),
     ),
@@ -247,10 +291,11 @@ async function showHome(q) {
     h("header", { class: "top" }, brand()),
     h("div", { class: "hero" },
       h("h1", null, "Know what to get before you sit down."),
-      h("p", null, "Type a restaurant or pick one off the map. It reads the Google reviews and tells you which dish people keep ordering, and how many of them said so."),
+      h("p", null, "Pick a restaurant off the map or type its name. It reads the Google reviews and tells you which dish people keep ordering, and how many of them said so."),
     ),
-    form,
+    // The map comes first: most of the time you're standing outside somewhere, deciding.
     !q && h("a", { class: "nearby", href: "/near", "data-link": true }, "Places near me"),
+    form,
     !q && dietPicker(() => showHome(q)),
     under, results,
   );
@@ -262,12 +307,38 @@ async function showHome(q) {
   }
   if (matchMedia("(pointer: fine)").matches) input.focus();
 
-  const mine = store.get("cw:recent", []);
-  if (mine.length) results.append(h("section", null, h("h2", { class: "label" }, "You looked up"), placeList(mine)));
-  const { ok, data } = await api("/api/recent");
+  const brief = (list) => list.map((p) => ({ ...p, brief: true }));
+  const section = (title, list) => list.length > 0 && h("section", null, h("h2", { class: "label" }, title), placeList(brief(list)));
+  // Your own two lists come off the phone, so they are on screen before the server says anything.
+  const local = h("div");
+  results.append(local);
+  const drawLocal = () => {
+    const saved = store.get("cw:saved", []);
+    const mine = store.get("cw:recent", []).filter((p) => !saved.some((x) => x.cid === p.cid));
+    local.replaceChildren(...[section("Saved to try", saved), section("You looked up", mine)].filter(Boolean));
+    return [...saved, ...mine];
+  };
+  let have = drawLocal();
+
+  // What other people have had read, but only close to you: a ramen shop in another country is no use.
+  // Uses the last spot the map had for you if there is one, or else a rough guess from the connection.
+  const spot = store.get("cw:spot", null);
+  const ask = new URLSearchParams();
+  if (spot && Date.now() - spot.at < 7 * 86_400_000) {
+    ask.set("lat", spot.lat);
+    ask.set("lng", spot.lng);
+  }
+  if (have.length) ask.set("cids", have.map((p) => p.cid).join(","));
+  const { ok, data } = await api(`/api/recent?${ask}`);
   if (me !== view) return;
-  const others = ok ? (data.places ?? []).filter((p) => !mine.some((m) => m.cid === p.cid)) : [];
-  if (others.length) results.append(h("section", null, h("h2", { class: "label" }, "Others looked up"), placeList(others)));
+  // A place may have been read again since this phone last saw it. Its pick and diet notes are brought up to date.
+  if (ok && data.known && Object.keys(data.known).length) {
+    const fresh = (p) => (data.known[p.cid] ? { ...p, ...data.known[p.cid] } : p);
+    for (const key of ["cw:saved", "cw:recent"]) store.set(key, store.get(key, []).map(fresh));
+    have = drawLocal();
+  }
+  const others = ok ? (data.places ?? []).filter((p) => !have.some((m) => m.cid === p.cid)) : [];
+  if (others.length) results.append(section("Read near you", others));
   if (ok && data.searchOn === false) {
     under.replaceChildren("Search isn't switched on yet. ", h("a", { href: "/r/sample", "data-link": true }, "See an example"), " of what you'll get.");
   }
@@ -328,14 +399,15 @@ const MAP_FILES = "/static/vendor/maplibre-6.23.1";
 const AROUND_THE_WORLD = 40_075_016.686; // metres, at the equator
 
 // The ways to order what's inside the ring. `needs` says the order only means something for places that have been read.
-const usuals = (p) => (p.usuals ? `${p.usuals} ${p.usuals === 1 ? "usual" : "usuals"}` : null);
+/**
+ * A place's price against a typical meal for one at the places read nearby, in words.
+ * `x` is one divided by the other: 0.7 is cheap for the area, 1.8 is a splurge.
+ */
+const priceWord = (x) => (!x ? null : x <= 0.8 ? "cheaper than most nearby" : x >= 1.25 ? "pricier than most nearby" : "about average for here");
 const SORTS = [
   { id: "closest", name: "Closest", by: (a, b) => a.metres - b.metres },
   { id: "overall", name: "Best overall", hint: "Stars, weighed by how many people gave them.", by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0) },
-  { id: "reviewed", name: "Most reviewed", by: (a, b) => (b.reviews ?? 0) - (a.reviews ?? 0) },
-  { id: "gems", name: "Hidden gems", hint: "4.5 stars or better, and not many reviews yet.", only: (p) => p.gem, by: (a, b) => (b.overall ?? 0) - (a.overall ?? 0), none: "No hidden gems inside the ring. Try a longer walk." },
-  { id: "food", name: "Best food", hint: "How reviewers scored the food itself, apart from the service.", needs: (p) => p.food !== null, by: (a, b) => b.food - a.food, lead: (p) => (p.food !== null ? `Food ${p.food.toFixed(1)}` : null) },
-  { id: "value", name: "Best value", hint: "Good food for less than is usual around here.", needs: (p) => p.value !== null, by: (a, b) => b.value - a.value, lead: (p) => (p.value !== null ? [p.spend, usuals(p)].filter(Boolean).join(", ") : null) },
+  { id: "value", name: "Best value", hint: "Good food for less than is usual around here.", needs: (p) => p.value !== null, by: (a, b) => b.value - a.value, lead: (p) => (p.value !== null ? [p.spend, priceWord(p.usuals)].filter(Boolean).join(", ") : null) },
   { id: "dishes", name: "Best dishes", hint: "The dishes reviewers praise most, across every place read here.", needs: (p) => p.dishes.length > 0 },
   // Only offered when a diet is set. Ranks places by their most praised dish that fits it.
   { id: "diet", name: "Best for my diet", diet: true, needs: (p) => !!p.fed, by: (a, b) => (b.fed.fit.state === "y") - (a.fed.fit.state === "y") || b.fed.dish.backers - a.fed.dish.backers,
@@ -408,6 +480,7 @@ async function showNear() {
   let ring = RINGS.find((r) => r.minutes === back?.ring) ?? RINGS[0];
   let diets = myDiet();
   let sort = SORTS.find((s) => s.id === back?.sort && (!s.diet || diets.length)) ?? SORTS[0];
+  let openOnly = !!back?.openOnly;
   let shown = null; // the last answer from the server, so changing the order doesn't ask again
 
   const canvas = h("div", { class: "canvas" });
@@ -423,7 +496,14 @@ async function showNear() {
   } });
   const options = () => order.replaceChildren(...SORTS.filter((s) => !s.diet || diets.length).map((s) => h("option", { value: s.id, selected: s === sort }, s.name)));
   options();
-  const sorting = h("p", { class: "sorting" }, "Sorted by ", order);
+  // Hides what's shut. A place with no hours on Google stays, since nobody knows either way.
+  const openNow = h("button", { type: "button", "aria-pressed": String(openOnly), onclick: () => {
+    openOnly = !openOnly;
+    openNow.setAttribute("aria-pressed", String(openOnly));
+    remember();
+    if (shown) draw(shown);
+  } }, "Open now");
+  const sorting = h("p", { class: "sorting" }, "Sorted by ", order, openNow);
   // Changing the diet re-ranks what's already on screen. Nothing is asked again.
   const dietBox = h("div");
   const drawDiet = () => dietBox.replaceChildren(dietPicker(() => {
@@ -525,12 +605,13 @@ async function showNear() {
       ),
       " min walk",
       // Past twenty minutes most people drive, so say what that comes to.
-      ring.minutes > 20 && h("span", { class: "car" }, `About ${Math.round((ring.metres * 1.4) / 400) + 2} min by car.`),
+      ring.minutes > 20 ? h("span", { class: "car" }, `About ${Math.round((ring.metres * 1.4) / 400) + 2} min by car.`) : "",
     );
   };
 
   function draw(data, problem) {
-    const places = data?.places ?? [];
+    const everyone = data?.places ?? [];
+    const places = openOnly ? everyone.filter((p) => p.open !== false && !p.closed) : everyone;
     // Dots: keep the ones still in the ring, so they don't blink every time the map moves.
     const keep = new Set(places.map((p) => p.cid));
     for (const [cid, m] of markers) {
@@ -557,6 +638,7 @@ async function showNear() {
     shown = problem ? null : data;
     if (places.length) kids.push(...listing(places, data));
     if (problem) kids.push(h("p", { class: "note" }, problem));
+    else if (everyone.length && !places.length) kids.push(h("p", { class: "note" }, h("strong", null, "Nothing inside the ring is open right now. "), "Try a longer walk, or switch Open now off."));
     // An order that depends on reads has its own footer (how many are read, and a button to read more).
     else if (sort.needs && places.length) void 0;
     else if (data.note) kids.push(h("p", { class: "note" }, data.note));
@@ -576,7 +658,7 @@ async function showNear() {
   function listing(places, data) {
     // What each read place can feed you, if a diet is on.
     for (const p of places) p.fed = diets.length && p.dishes.length ? bestFit(p.dishes, diets) : null;
-    const pick = sort.only ? places.filter(sort.only) : places;
+    const pick = places;
     const have = sort.needs ? pick.filter(sort.needs) : pick;
     const rest = sort.needs ? pick.filter((p) => !sort.needs(p)).sort((a, b) => (b.overall ?? 0) - (a.overall ?? 0)) : [];
     const out = [];
@@ -605,8 +687,6 @@ async function showNear() {
     } else if (have.length) {
       const hint = sort.diet ? `Places by their most praised dish that suits a ${dietWords(diets)} diet.` : sort.hint;
       out.push(h("section", null, hint && h("p", { class: "hint" }, hint), placeList([...have].sort(sort.by), sort.lead), sort.diet && h("p", { class: "fine" }, DIET_WARNING)));
-    } else if (sort.none) {
-      out.push(h("p", { class: "note" }, sort.none));
     }
 
     if (sort.needs) {
@@ -658,7 +738,7 @@ async function showNear() {
   };
   const remember = () => {
     const at = spotNow();
-    sessionStorage.setItem("cw:near", JSON.stringify({ lat: Number(at.lat), lng: Number(at.lng), ring: ring.minutes, zoom: map.getZoom(), sort: sort.id }));
+    sessionStorage.setItem("cw:near", JSON.stringify({ lat: Number(at.lat), lng: Number(at.lng), ring: ring.minutes, zoom: map.getZoom(), sort: sort.id, openOnly }));
   };
 
   async function refresh() {
@@ -761,7 +841,7 @@ function openState(hours) {
 /** Five stars, filled as far as the rating goes. */
 const starBar = (rating) => h("span", { class: "stars", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(0, Math.min(5, rating)) * 20}%` }));
 
-function placeHead(place, extra, more = null) {
+function placeHead(place, extra, more = null, a = null) {
   const maps = place.cid && /^[0-9a-f]+$/.test(place.cid) ? `https://maps.google.com/?cid=${BigInt("0x" + place.cid)}` : null;
   const spot = more?.spot ?? place;
   const far = gettingThere(spot);
@@ -784,6 +864,13 @@ function placeHead(place, extra, more = null) {
     (maps || place.address) && h("p", { class: "go" },
       maps && h("a", { href: maps, target: "_blank", rel: "noopener" }, "Map"),
       place.address && h("a", { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${place.name}, ${place.address}`)}`, target: "_blank", rel: "noopener" }, "Directions"),
+      // A list of places to try, kept on this phone. The made-up example has no business being on it.
+      maps && !a?.sample && h("button", { type: "button", "aria-pressed": String(isSaved(place.cid)), onclick: (e) => {
+        const on = toggleSaved(entryOf(place, a));
+        e.currentTarget.setAttribute("aria-pressed", String(on));
+        e.currentTarget.textContent = on ? "Saved" : "Save";
+        toast(on ? "Saved. It's on the home page." : "Taken off your list.");
+      } }, isSaved(place.cid) ? "Saved" : "Save"),
     ),
     // Hours go stale, but a closure is worth knowing before you set out.
     /\b(temporarily|permanently) closed\b/i.test(place.open ?? "") && h("p", { class: "flag" }, `Google lists this place as ${place.open.toLowerCase()}.`),
@@ -1159,7 +1246,7 @@ function thePlace(more) {
     // Google's own wording goes underneath, unless it would only say the same thing twice.
     hours && tile("Today", state?.text ?? hours.today, dayStrip(hours), state && !/^(closed|open 24 hours)$/i.test(hours.today.trim()) ? hours.today : null),
     f.spend && tile("Price a head", f.spend.label, spendCols(f.spend),
-      [plural(f.spend.n, "answer"), more.usuals && `${more.usuals} ${more.usuals === 1 ? "usual" : "usuals"}`].filter(Boolean).join(" · ")),
+      [plural(f.spend.n, "answer"), priceWord(more.usuals)].filter(Boolean).join(" · ")),
     worth.yes + worth.no >= 4 && tile("Worth it?",
       worth.yes >= worth.no * 2 ? "Good value" : worth.no >= worth.yes * 2 ? "On the pricey side" : "Opinions split",
       h("span", { class: "split", "aria-hidden": "true" }, worth.yes > 0 && h("i", { class: "yes", style: `flex:${worth.yes}` }), worth.no > 0 && h("i", { class: "no", style: `flex:${worth.no}` })),
@@ -1182,7 +1269,7 @@ function thePlace(more) {
     tiles.length > 0 && h("div", { class: "tiles" }, tiles),
     (asked || (more.usuals && u)) && h("p", { class: "fine" },
       asked ? "From what reviewers told Google about their visit." : "",
-      more.usuals && u ? ` One usual is a typical meal for one within ${u.km ?? 2} km: about ${u.currency}${n(Math.round(u.amount))}.` : "",
+      more.usuals && u ? ` A typical meal for one within ${u.km ?? 2} km is about ${u.currency}${n(Math.round(u.amount))}.` : "",
     ),
   );
 }
@@ -1191,7 +1278,7 @@ function showAnalysis(a, canRefresh = false, more = null) {
   const place = a.place;
   const top = a.dishes[0];
   document.title = top ? `At ${place.name}, get the ${lowerFirst(top.name)} · Chews Wisely` : `${place.name} · Chews Wisely`;
-  if (!a.sample) remember(place, top?.name);
+  if (!a.sample) remember(place, a);
 
   const refresh = canRefresh
     ? h("span", null, "These reviews were read a while ago. ", h("button", { type: "button", onclick: () => read(place, false, view) }, "Read them again"), ".")
@@ -1220,7 +1307,7 @@ function showAnalysis(a, canRefresh = false, more = null) {
 
   paint(
     topBar(place, a),
-    placeHead(place, a.sample ? h("p", { class: "flag" }, "This is a made-up restaurant, here to show what a real answer looks like. Real ones come with reviewers' photos.") : null, more),
+    placeHead(place, a.sample ? h("p", { class: "flag" }, "This is a made-up restaurant, here to show what a real answer looks like. Real ones come with reviewers' photos.") : null, more, a),
     top && dietPicker(() => showAnalysis(a, canRefresh, more)),
     diets.length > 0 && top && !best && h("p", { class: "note" }, h("strong", null, `Nothing reviewers talk about here fits ${diets.length > 1 ? "your diet" : `a ${dietWords(diets)} diet`}. `), "This is what everyone else orders."),
     top

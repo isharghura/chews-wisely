@@ -69,12 +69,13 @@ img { display: block; max-width: 100%; }
 }
 .search input::placeholder { color: var(--soft); opacity: 0.8; }
 .search input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
-.search button { height: 54px; padding: 0 20px; border: 0; border-radius: 12px; background: var(--ink); color: var(--bg); font-weight: 600; }
+.search button { height: 54px; padding: 0 20px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--ink); font-weight: 600; }
 .search button:active { transform: translateY(1px); }
 .under { margin-top: 10px; font-size: 14px; color: var(--soft); min-height: 21px; }
 .under button { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
-.nearby { display: flex; align-items: center; justify-content: center; height: 50px; margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; font-weight: 600; }
+/* The main way in. The search box under it is the second. */
+.nearby { display: flex; align-items: center; justify-content: center; height: 54px; margin-bottom: 10px; border-radius: 12px; background: var(--ink); color: var(--bg); text-decoration: none; font-weight: 600; }
 .nearby:active { transform: translateY(1px); }
 
 .label { font: 600 12px/1 var(--sans); letter-spacing: 0.09em; text-transform: uppercase; color: var(--soft); }
@@ -87,6 +88,8 @@ section > .label { margin-bottom: 6px; }
 .places .name { font-weight: 600; line-height: 1.25; }
 .places .where { color: var(--soft); font-size: 14px; line-height: 1.35; margin-top: 2px; }
 .places .get { color: var(--green); font-size: 14px; font-weight: 600; margin-top: 3px; }
+.places .get span { color: var(--soft); font-weight: 400; }
+.places .nofit { color: var(--soft); font-size: 14px; margin-top: 3px; }
 .places .shut { color: var(--warn); font-size: 14px; margin-top: 2px; }
 .places li.on { background: color-mix(in srgb, var(--green) 9%, transparent); margin: 0 -20px; padding: 0 20px; }
 .places .txt { min-width: 0; flex: 1; }
@@ -129,8 +132,10 @@ section > .label { margin-bottom: 6px; }
 .reach button { min-width: 40px; height: 40px; margin: 0 1px; padding: 0 8px; background: none; border: 1px solid transparent; border-radius: 10px; color: var(--soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
 .reach button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); text-decoration: none; }
 .reach .car { display: block; font-size: 14px; }
-.sorting { margin-top: 6px; color: var(--soft); }
-.sorting select { height: 40px; margin-left: 4px; padding: 0 34px 0 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-weight: 600; color: var(--ink); -webkit-appearance: none; appearance: none; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238a857b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
+.sorting { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--soft); white-space: nowrap; }
+.sorting select { flex: 1; min-width: 0; max-width: 230px; height: 40px; padding: 0 34px 0 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-weight: 600; color: var(--ink); -webkit-appearance: none; appearance: none; background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238a857b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
+.sorting button { flex: none; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--soft); font-weight: 600; }
+.sorting button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
 .hint { color: var(--soft); font-size: 14px; margin-bottom: 4px; }
 
 /* My diet: a line you can open, with a tick list inside. */
@@ -173,8 +178,9 @@ section > .label { margin-bottom: 6px; }
 .state.shut::before { background: none; border: 1.5px solid var(--warn); }
 .place .meta { margin-top: 6px; color: var(--soft); font-size: 14.5px; }
 .place .go { display: flex; gap: 10px; margin-top: 14px; }
-.place .go a { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; font-size: 15px; font-weight: 600; text-decoration: none; }
-.place .go a:hover { border-color: var(--soft); }
+.place .go a, .place .go button { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 10px; background: none; font-size: 15px; font-weight: 600; text-decoration: none; }
+.place .go a:hover, .place .go button:hover { border-color: var(--soft); }
+.place .go button[aria-pressed="true"] { border-color: var(--green); color: var(--green); }
 .flag { margin-top: 14px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--soft); font-size: 14px; }
 
 .pick { margin-top: 30px; }

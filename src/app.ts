@@ -1,6 +1,8 @@
 import { Hono, type Context } from "hono";
 import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./analyze.ts";
 import { now, type Bindings } from "./env.ts";
+import { adjusted, inUsuals, summarize, SUMMARY_VERSION, usualOf, valueOf, type Summary, type Usual } from "./facts.ts";
+import { localNow, openAt } from "./hours.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
 import { OutForToday, outForToday, type Ask } from "./tag.ts";
@@ -20,6 +22,8 @@ const AREA_FRESH = 14 * DAY;
 const KNOWN_FOR = 90 * DAY; // a place nobody has come across in this long may have closed
 const KEEP_FOR_READS = 30; // requests the map leaves alone, so reading a restaurant still works late in the month
 const CALLS_PER_LOOKUP = 3;
+// How far "around here" goes when working out the usual price, in metres. Wider only if the first is too thin.
+const USUAL_REACH = [2000, 5000];
 const RECHECK = 20 * 60; // seconds before asking the model again whether its daily allowance is back
 const DEFAULT_CAP = 240; // of SerpApi's free 250 a month
 const DEFAULT_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
@@ -146,39 +150,130 @@ const areaKey = (at: Spot, ring: Ring) => {
   return `area:${ring.minutes}:${g.lat},${g.lng}`;
 };
 
-/** Places we already know inside the ring, nearest first. Costs nothing. */
-async function known(db: D1Database, at: Spot, ring: Ring) {
+// ---------- Summaries: the few numbers about a read place that lists and the place page share
+
+const parseSummary = (json: string | null): Summary | null => {
+  try {
+    const s = json ? (JSON.parse(json) as Summary) : null;
+    return s?.v === SUMMARY_VERSION ? s : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Builds a place's summary from what is already saved (its read and its reviews) and keeps it. No model, no requests. */
+async function buildSummary(db: D1Database, cid: string): Promise<Summary | null> {
+  const [a, r] = await db.batch<{ json: string }>([
+    db.prepare("SELECT json FROM analyses WHERE cid = ?").bind(cid),
+    db.prepare("SELECT json FROM reviews WHERE cid = ?").bind(cid),
+  ]);
+  if (!a.results[0]) return null;
+  try {
+    const s = summarize(JSON.parse(a.results[0].json) as Analysis, r.results[0] ? (JSON.parse(r.results[0].json) as Fetched).reviews : []);
+    await db.prepare("UPDATE analyses SET summary = ? WHERE cid = ?").bind(JSON.stringify(s), cid).run();
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/** What a meal for one typically costs within a couple of kilometres, from the places read so far. */
+async function usualAround(db: D1Database, at: Spot): Promise<Usual | null> {
+  const widest = USUAL_REACH.at(-1)!;
+  const b = box(at, widest);
+  const { results } = await db
+    .prepare(
+      "SELECT a.cid, a.summary, p.lat, p.lng FROM analyses a JOIN places p ON p.cid = a.cid WHERE p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ? LIMIT 300",
+    )
+    .bind(b.south, b.north, b.west, b.east)
+    .all<{ cid: string; summary: string | null; lat: number; lng: number }>();
+  const found = [];
+  let built = 0;
+  for (const r of results) {
+    const away = metres(at, r);
+    if (away > widest) continue;
+    // A read from before summaries existed gets one now, a few per request.
+    const s = parseSummary(r.summary) ?? (built++ < 4 ? await buildSummary(db, r.cid) : null);
+    found.push({ away, spend: s?.facts.spend });
+  }
+  for (const reach of USUAL_REACH) {
+    const usual = usualOf(found.filter((f) => f.away <= reach).map((f) => f.spend));
+    if (usual) return { ...usual, km: reach / 1000 };
+  }
+  return null;
+}
+
+/** Places we already know inside the ring, nearest first, with what is needed to sort them. Costs nothing. */
+async function known(db: D1Database, at: Spot, ring: Ring, clock: { day: number; minute: number } | null, usual: Usual | null) {
   const b = box(at, ring.metres);
   const { results } = await db
     .prepare(
-      "SELECT p.json, a.top_dish, a.cid AS read FROM places p LEFT JOIN analyses a ON a.cid = p.cid WHERE p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ? AND p.seen_at > ? AND (p.listed = 1 OR a.cid IS NOT NULL) LIMIT 400",
+      "SELECT p.json, a.top_dish, a.cid AS read, a.summary FROM places p LEFT JOIN analyses a ON a.cid = p.cid WHERE p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ? AND p.seen_at > ? AND (p.listed = 1 OR a.cid IS NOT NULL) LIMIT 400",
     )
     .bind(b.south, b.north, b.west, b.east, new Date(Date.now() - KNOWN_FOR).toISOString())
-    .all<{ json: string; top_dish: string | null; read: string | null }>();
-  const out = [];
+    .all<{ json: string; top_dish: string | null; read: string | null; summary: string | null }>();
+
+  const inside = [];
   for (const r of results) {
     const p = JSON.parse(r.json) as Place;
     if (p.lat === null || p.lng === null || /permanently closed/i.test(p.open ?? "")) continue;
     const m = metres(at, { lat: p.lat, lng: p.lng });
-    if (m > ring.metres) continue;
-    out.push({
-      cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, type: p.type, rating: p.rating, reviews: p.reviews,
-      price: p.price, thumbnail: p.thumbnail, lat: p.lat, lng: p.lng,
-      // Opening hours are out of date by the time anyone sees them. A closure is not.
-      closed: /temporarily closed/i.test(p.open ?? ""),
-      read: !!r.read, topDish: r.top_dish, metres: Math.round(m), walk: walkMinutes(m),
-    });
+    if (m <= ring.metres) inside.push({ p, m, row: r });
   }
-  return out.sort((x, y) => x.metres - y.metres).slice(0, 40);
+  inside.sort((x, y) => x.m - y.m).splice(40);
+
+  // A read from before summaries existed gets one now. A few per request, so the first visit isn't slow.
+  let built = 0;
+  const summaries = new Map<string, Summary | null>();
+  for (const { p, row } of inside) {
+    if (!row.read) continue;
+    let s = parseSummary(row.summary);
+    if (!s && built < 4) {
+      built++;
+      s = await buildSummary(db, p.cid);
+    }
+    summaries.set(p.cid, s);
+  }
+
+  const rated = inside.map((x) => x.p.rating).filter((x): x is number => x !== null);
+  const average = rated.length ? rated.reduce((a, b) => a + b, 0) / rated.length : 4.2;
+  const counts = inside.map((x) => x.p.reviews ?? 0).sort((a, b) => a - b);
+  const typical = counts[Math.floor((counts.length - 1) / 2)] ?? 0;
+  // "Few reviews" depends on the neighbourhood: under half of what's typical here, and never under 150.
+  const few = Math.max(150, typical / 2);
+  // So does how much a rating has to prove itself. Downtown a place needs hundreds of reviews to be trusted, in a village a few dozen.
+  const weight = Math.min(300, Math.max(30, typical / 4));
+
+  return inside.map(({ p, m, row }) => {
+    const s = summaries.get(p.cid) ?? null;
+    const closed = /temporarily closed/i.test(p.open ?? "");
+    return {
+      cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, type: p.type, rating: p.rating, reviews: p.reviews,
+      thumbnail: p.thumbnail, lat: p.lat, lng: p.lng, closed,
+      // Worked out from the week's hours and the visitor's clock. Google's "open now" from the day we looked would be stale.
+      open: closed || !clock ? null : openAt(p.hours, clock.day, clock.minute),
+      read: !!row.read, topDish: row.top_dish, metres: Math.round(m), walk: walkMinutes(m),
+      overall: adjusted(p.rating, p.reviews, average, weight),
+      gem: p.rating !== null && p.rating >= 4.5 && (p.reviews ?? 0) >= 15 && (p.reviews ?? 0) <= few,
+      food: s?.facts.food?.avg ?? null,
+      spend: s?.facts.spend?.label ?? null,
+      usuals: inUsuals(s?.facts.spend, usual),
+      value: valueOf(s?.facts.food?.avg ?? p.rating, s?.facts.spend, usual),
+      dishes: s ? s.dishes.map((d) => ({ ...d, read: s.read })) : [],
+    };
+  });
 }
 
 async function nearAnswer(c: C, at: Spot, ring: Ring, note?: string) {
   const key = areaKey(at, ring);
   const row = await c.env.DB.prepare("SELECT created_at FROM searches WHERE key = ?").bind(key).first<{ created_at: string }>();
+  const zone = (c.req.raw as Request & { cf?: { timezone?: string } }).cf?.timezone;
+  const usual = await usualAround(c.env.DB, at);
   return c.json({
     at,
     ring: ring.minutes,
-    places: await known(c.env.DB, at, ring),
+    usual,
+    places: await known(c.env.DB, at, ring, localNow(zone), usual),
     // Whether Google has been asked about this spot lately. If not, the list is only what we happen to know.
     looked: !!row && Date.now() - Date.parse(row.created_at) < AREA_FRESH,
     canLook: !!c.env.SERPAPI_KEY,
@@ -279,8 +374,20 @@ app.get("/api/place/:cid", async (c) => {
   const { place, analysis, stale, kept } = await load(c.env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
   const running = !analysis && !!(await c.env.DB.prepare("SELECT 1 FROM running WHERE cid = ? AND started_at > ?").bind(cid, Date.now() - 120_000).first());
-  return c.json({ place, analysis, stale, running, canRead: kept || !!c.env.SERPAPI_KEY });
+  return c.json({ place, analysis, stale, running, canRead: kept || !!c.env.SERPAPI_KEY, ...(analysis ? await about(c.env.DB, place) : {}) });
 });
+
+/** What goes beside a read on the place's page: reviewers' answers, and its price against the usual around it. */
+async function about(db: D1Database, place: Place, fresh?: Summary) {
+  let summary = fresh ?? null;
+  if (!summary) {
+    const row = await db.prepare("SELECT summary FROM analyses WHERE cid = ?").bind(place.cid).first<{ summary: string | null }>();
+    summary = parseSummary(row?.summary ?? null) ?? (await buildSummary(db, place.cid));
+  }
+  const at = spot(place.lat, place.lng);
+  const usual = at ? await usualAround(db, at) : null;
+  return { facts: summary?.facts ?? null, usual, usuals: inUsuals(summary?.facts.spend, usual) };
+}
 
 function askWith(env: Bindings, model: string): Ask {
   return async (system, user, schema, maxTokens, attempt = 0) => {
@@ -335,7 +442,7 @@ app.post("/api/place/:cid/read", async (c) => {
   const env = c.env;
   const { place, analysis, stale, kept, previous } = await load(env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
-  if (analysis && !stale) return c.json({ done: true, analysis });
+  if (analysis && !stale) return c.json({ done: true, analysis, ...(await about(env.DB, place)) });
 
   // Reviews we already hold can be counted again for free. Only a fresh fetch is rationed.
   const saved = kept && !stale ? await keptReviews(env.DB, cid) : null;
@@ -372,22 +479,24 @@ app.post("/api/place/:cid/read", async (c) => {
   const job = (async () => {
     try {
       // Adding tags to reviews we already hold must not make them look newly fetched.
+      let held: Fetched | null = saved;
       const keep = (f: Fetched, fresh: boolean) =>
-        (fresh
+        ((held = f), fresh
           ? env.DB.prepare("INSERT OR REPLACE INTO reviews (cid, json, fetched_at) VALUES (?, ?, ?)").bind(cid, JSON.stringify(f), now())
           : env.DB.prepare("UPDATE reviews SET json = ? WHERE cid = ?").bind(JSON.stringify(f), cid)
         ).run().then(() => {});
       const whys: Record<string, string> = {};
       if (saved) for (const d of previous?.dishes ?? []) if (d.why) whys[dishKey(d.name)] = d.why;
       const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep, whys }, (p: Progress) => send(p));
+      const summary = summarize(result, held?.reviews ?? []);
       await env.DB.batch([
-        env.DB.prepare("INSERT OR REPLACE INTO analyses (cid, json, top_dish, created_at) VALUES (?, ?, ?, ?)").bind(
-          cid, JSON.stringify(result), result.dishes[0]?.name ?? null, result.createdAt,
+        env.DB.prepare("INSERT OR REPLACE INTO analyses (cid, json, top_dish, created_at, summary) VALUES (?, ?, ?, ?, ?)").bind(
+          cid, JSON.stringify(result), result.dishes[0]?.name ?? null, result.createdAt, JSON.stringify(summary),
         ),
         // Only a fresh fetch counts against the visitor's day.
         env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, ?) ON CONFLICT (bucket, who) DO UPDATE SET n = n + excluded.n").bind(`read:${today()}`, who, saved ? 0 : 1),
       ]);
-      send({ done: true, analysis: result });
+      send({ done: true, analysis: result, ...(await about(env.DB, place, summary).catch(() => ({}))) });
     } catch (e) {
       console.error("read", cid, e);
       if (e instanceof OutForToday) {

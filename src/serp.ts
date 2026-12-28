@@ -75,6 +75,17 @@ export function aboutOf(r: Json): Record<string, string[]> {
   return out;
 }
 
+/** Opening hours by day, when the result carries them. Short strings only. */
+export function hoursOf(r: Json): Record<string, string> | undefined {
+  const raw = r.operating_hours;
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, string> = {};
+  for (const [day, text] of Object.entries(raw)) {
+    if (typeof text === "string" && text.length <= 60 && /^[a-z]{6,9}$/i.test(day)) out[day.toLowerCase()] = text;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function place(r: Json): Place | null {
   const dataId = typeof r.data_id === "string" ? r.data_id : "";
   const cid = cidOf(dataId);
@@ -93,6 +104,7 @@ function place(r: Json): Place | null {
     lat: num(r.gps_coordinates?.latitude),
     lng: num(r.gps_coordinates?.longitude),
     open: typeof r.open_state === "string" ? r.open_state : null,
+    hours: hoursOf(r),
     about: aboutOf(r),
   };
 }

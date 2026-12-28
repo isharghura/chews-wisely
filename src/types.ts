@@ -15,6 +15,8 @@ export type Place = {
   lng: number | null;
   /** "Open · Closes 10 PM", as Google words it at the time of the search. */
   open?: string | null;
+  /** Opening hours by day name, as Google words them: { monday: "11 AM–10 PM", ... }. */
+  hours?: Record<string, string>;
   /** Google's "About" labels by group, such as offerings: ["Vegan options"] or pets: ["Dogs allowed"]. */
   about?: Record<string, string[]>;
 };

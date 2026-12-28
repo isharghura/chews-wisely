@@ -14,6 +14,8 @@ It's free and there's no sign-up. I'm not selling anything, I just wanted it to 
 
 It finds the restaurant on Google Maps and pulls about 100 reviews, a mix of the ones Google ranks as most relevant and the newest ones. Both come through [SerpApi](https://serpapi.com), because Google's own API only hands out 5 reviews per place.
 
+You can also paste a link from Google Maps in place of a name: the one in the address bar, or the short one its Share button gives. The link says exactly which place you mean, so there's no "Which one?" to answer, and a place the site has seen before opens without asking Google anything. A short link has to be followed to see where it goes. Only Google's own two short-link hosts are ever asked, and the page it points to is never loaded. On Android, once the site is on your home screen, it shows up in the Maps app's Share list too.
+
 A small AI model on Cloudflare then goes through each review and writes down which dishes it mentions and whether the person liked them. That's the only thing the model does. The counting and ranking is ordinary code in `src/rank.ts` and `src/family.ts`, so the numbers are real counts, and every quote on the page is checked against the review it came from before it's shown. The photos are the ones reviewers posted.
 
 The pick has to be something you can actually order. "Get the sushi" at a sushi bar is no help, and garlic sauce isn't dinner. So praise for the whole kitchen, and for sides, sauces and drinks, is still counted and shown, but under "Also praised", and the pick is the most praised dish with a name. If hardly anyone names one, it leaves the order alone and says the pick is a soft one.

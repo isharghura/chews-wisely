@@ -3,6 +3,7 @@ import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./a
 import { fromName } from "./diet.ts";
 import { now, type Bindings } from "./env.ts";
 import { adjusted, inUsuals, summarize, SUMMARY_VERSION, usualOf, valueOf, type Summary, type Usual } from "./facts.ts";
+import { follow, linkIn, mapsLink, readLink } from "./link.ts";
 import { dayName, localNow, openAt, stretches, zoneAt } from "./hours.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
@@ -21,6 +22,7 @@ const SEARCH_FRESH = 14 * DAY;
 const DAILY_LOOKUPS = 6; // new restaurants one visitor can have read in a day
 const DAILY_SEARCHES = 40;
 const DAILY_AREAS = 12; // "restaurants around here" lookups one visitor can set off in a day
+const DAILY_LINKS = 40; // Google Maps share links one visitor can have followed in a day
 const AREA_FRESH = 14 * DAY;
 const KNOWN_FOR = 90 * DAY; // a place nobody has come across in this long may have closed
 const KEEP_FOR_READS = 30; // requests the map leaves alone, so reading a restaurant still works late in the month
@@ -169,6 +171,39 @@ app.get("/api/search", async (c) => {
   return c.json({
     places: places.map((p) => ({ ...p, slug: `${slug(p.name)}-${p.cid}`, read: tops.has(p.cid), topDish: tops.get(p.cid) ?? null })),
   });
+});
+
+// ---------- A pasted Google Maps link
+// Says which place the link is for. A place we already know opens straight away. For one we don't,
+// the answer is the name and spot the link gives, and the page searches with those: the search is
+// what brings back the place's details, and it knows to open the one this link meant.
+
+app.post("/api/link", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { text?: unknown } | null;
+  const given = linkIn(typeof body?.text === "string" ? body.text.slice(0, 2000) : "");
+  const kind = given && mapsLink(given);
+  const instead = "Type the restaurant's name instead.";
+  if (!given || !kind) return fail(c, 400, "not_maps", `That isn't a Google Maps link. ${instead}`);
+
+  let long = given;
+  if (kind === "short") {
+    // A share link doesn't say where it goes. Asking Google is free, but it is still us asking, so it's rationed.
+    const who = await visitor(c);
+    if ((await used(c.env.DB, `link:${today()}`, who)) >= DAILY_LINKS) return fail(c, 429, "slow_down", `That's a lot of links for one day. ${instead}`);
+    c.executionCtx.waitUntil(bump(c.env.DB, `link:${today()}`, who));
+    const to = await follow(given);
+    if (!to) return fail(c, 502, "link", `Couldn't open that link. ${instead}`);
+    long = to;
+  }
+
+  const { cid, name, at } = readLink(long);
+  const id = cid && validCid(cid) ? cid : null;
+  if (id) {
+    const known = await c.env.DB.prepare("SELECT name FROM places WHERE cid = ?").bind(id).first<{ name: string }>();
+    if (known) return c.json({ slug: `${slug(known.name)}-${id}` });
+  }
+  if (!name) return fail(c, 404, "no_place", `That link doesn't say which place it is. ${instead}`);
+  return c.json({ q: clean(name).slice(0, 80), cid: id, at: at ? `${at.lat.toFixed(4)},${at.lng.toFixed(4)}` : null });
 });
 
 // ---------- Around a spot: what the map shows

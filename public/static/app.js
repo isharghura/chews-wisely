@@ -364,7 +364,7 @@ async function readQuietly(cid) {
   } catch {
     // not JSON: treated as a failure below
   }
-  if (last.done) return { ok: true };
+  if (last.done === true) return { ok: true };
   return { ok: false, out: last.error === "out", stop: res.status === 429 || last.error === "out", message: last.message ?? "Something went wrong reading the reviews." };
 }
 
@@ -889,7 +889,8 @@ async function read(place, alreadyRunning, me) {
         if (!line.trim()) continue;
         const msg = JSON.parse(line);
         if (me !== view) return;
-        if (msg.done) return showAnalysis(msg.analysis, false, msg);
+        // Progress lines carry a "done" count of their own, so only the last line's true means finished.
+        if (msg.done === true) return showAnalysis(msg.analysis, false, msg);
         if (msg.error) return msg.error === "out" ? outForToday(place) : failed(msg.message);
         w.set(msg);
       }

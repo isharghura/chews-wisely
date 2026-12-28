@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./analyze.ts";
+import { fromName } from "./diet.ts";
 import { now, type Bindings } from "./env.ts";
 import { adjusted, inUsuals, summarize, SUMMARY_VERSION, usualOf, valueOf, type Summary, type Usual } from "./facts.ts";
 import { dayName, localNow, openAt } from "./hours.ts";
@@ -345,6 +346,8 @@ async function load(db: D1Database, cid: string): Promise<Stored> {
     db.prepare("SELECT fetched_at FROM reviews WHERE cid = ?").bind(cid),
   ]);
   let analysis = a.results[0] ? (JSON.parse(a.results[0].json) as Analysis) : null;
+  // Counted before diets existed: the dish names alone still rule plenty out.
+  if (analysis && !analysis.diets) for (const d of [...analysis.dishes, ...(analysis.skip ?? [])]) d.fits ??= fromName(d.name);
   const place = p.results[0] ? (JSON.parse(p.results[0].json) as Place) : (analysis?.place ?? null);
   const stale = !!analysis && Date.now() - Date.parse(a.results[0].created_at!) > FRESH;
   const kept = !!r.results[0] && Date.now() - Date.parse(r.results[0].fetched_at!) < FRESH;
@@ -459,7 +462,11 @@ app.post("/api/place/:cid/read", async (c) => {
   // The model's daily allowance is gone: don't spend requests on reviews nobody can read today.
   // A place whose tags we kept doesn't need the model, so it can still be counted.
   const model = env.AI_MODEL || DEFAULT_MODEL;
-  if (saved?.tags?.v !== TAGS_VERSION && (await modelIsOut(env, model))) return fail(c, 429, "out", new OutForToday().message);
+  if (saved?.tags?.v !== TAGS_VERSION && (await modelIsOut(env, model))) {
+    // A count done the old way beats a closed door. The next visit after the model is back counts it again.
+    if (previous) return c.json({ done: true, analysis: previous, ...(await about(c, place)) });
+    return fail(c, 429, "out", new OutForToday().message);
+  }
   const who = await visitor(c);
   if (!saved) {
     if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
@@ -515,7 +522,8 @@ app.post("/api/place/:cid/read", async (c) => {
       if (e instanceof OutForToday) {
         // Remember it, so the next visitor is told before anything is spent.
         await markOut(env.DB);
-        send({ error: "out", message: e.message });
+        if (previous) send({ done: true, analysis: previous, ...(await about(c, place).catch(() => ({}))) });
+        else send({ error: "out", message: e.message });
         return;
       }
       const message =

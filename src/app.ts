@@ -14,6 +14,7 @@ const app = new Hono<{ Bindings: Bindings }>();
 type C = Context<{ Bindings: Bindings }>;
 
 const DAY = 86_400_000;
+const HOUR = DAY / 24;
 const FRESH = 30 * DAY; // how long a read of a restaurant is trusted
 const SEARCH_FRESH = 14 * DAY;
 const DAILY_LOOKUPS = 6; // new restaurants one visitor can have read in a day
@@ -357,8 +358,10 @@ async function load(db: D1Database, cid: string): Promise<Stored> {
   const stale = !!analysis && Date.now() - Date.parse(a.results[0].created_at!) > FRESH;
   const kept = !!r.results[0] && Date.now() - Date.parse(r.results[0].fetched_at!) < FRESH;
   // Counted the old way, and the reviews are still here: count again, it costs nothing.
+  // Same when the diet question failed last time, though not more than once an hour.
+  const dietsOwed = analysis?.diets === "names" && Date.now() - Date.parse(a.results[0].created_at!) > HOUR;
   let previous: Analysis | null = null;
-  if (analysis && analysis.version !== VERSION && kept) {
+  if (analysis && (analysis.version !== VERSION || dietsOwed) && kept) {
     previous = analysis;
     analysis = null;
   }

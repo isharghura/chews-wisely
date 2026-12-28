@@ -6,7 +6,7 @@
 //
 // Nothing here knows what the kitchen does. The page says so every time a diet is on.
 
-import { asObject, type Ask } from "./tag.ts";
+import { asObject, outForToday, type Ask } from "./tag.ts";
 import { fold, sentences } from "./text.ts";
 import type { Dish, Place, Review } from "./types.ts";
 
@@ -215,15 +215,19 @@ export async function noteDiets(ask: Ask, place: Place, dishes: Dish[], reviews:
   let asked = true;
   if (fresh.length) {
     asked = false;
-    try {
-      const raw = await ask(
-        "You know how restaurant dishes are usually made, and you are careful about what people can't eat. You answer with compact JSON only: no line breaks, no indentation.",
-        dietPrompt(place, fresh.map((d) => d.name)), DIET_SCHEMA, 6000,
-      );
-      answers = parseDiets(raw, fresh.length);
-      asked = answers.size >= Math.ceil(fresh.length / 2);
-    } catch {
-      // names only
+    // Two goes. The model drops a request now and then, and names alone leave a lot unsaid.
+    for (let attempt = 0; attempt < 2 && !asked; attempt++) {
+      try {
+        const raw = await ask(
+          "You know how restaurant dishes are usually made, and you are careful about what people can't eat. You answer with compact JSON only: no line breaks, no indentation.",
+          dietPrompt(place, fresh.map((d) => d.name)), DIET_SCHEMA, 6000, attempt,
+        );
+        answers = parseDiets(raw, fresh.length);
+        asked = answers.size >= Math.ceil(fresh.length / 2);
+      } catch (e) {
+        // Out for the day: asking again won't help. Names only.
+        if (outForToday(e)) break;
+      }
     }
   }
   // Notes kept from an earlier count go past the name rules again, so a rule added since still applies.

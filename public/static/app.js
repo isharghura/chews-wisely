@@ -359,17 +359,25 @@ const nameWords = (s) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toL
 async function showHome(q) {
   const me = view;
   document.title = q ? `${q} · Chews Wisely` : "Chews Wisely: know what to get before you sit down";
+  const params = new URLSearchParams(location.search);
+  // Long enough for a link out of Google Maps, which can be pasted in place of a name.
   const input = h("input", {
-    type: "search", name: "q", value: q, placeholder: "Restaurant name", "aria-label": "Restaurant name",
-    autocomplete: "off", autocapitalize: "words", enterkeyhint: "search", spellcheck: "false", required: true, minlength: 2, maxlength: 80,
+    type: "search", name: "q", value: q, placeholder: "Name, or a Google Maps link", "aria-label": "Restaurant name, or a Google Maps link",
+    autocomplete: "off", autocapitalize: "words", enterkeyhint: "search", spellcheck: "false", required: true, minlength: 2, maxlength: 2000,
   });
   const results = h("div", { "aria-live": "polite" });
   const under = h("p", { class: "under" });
   const form = h("form", { class: "search", role: "search", onsubmit: (e) => {
     e.preventDefault();
     const text = input.value.trim();
-    if (text.length >= 2) go(`/?q=${encodeURIComponent(text)}`);
+    if (isLink(text)) openLink(text, under, me);
+    else if (text.length >= 2) go(`/?q=${encodeURIComponent(text.slice(0, 80))}`);
   } }, input, h("button", { type: "submit" }, "Find"));
+  // A pasted link can only mean one thing, so it doesn't wait for the button.
+  input.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (isLink(text)) openLink(text, under, me);
+  });
 
   const brief = (list) => list.map((p) => ({ ...p, brief: true }));
   const yours = () => {
@@ -387,8 +395,8 @@ async function showHome(q) {
     const mine = ++turn;
     const text = input.value.trim();
     const typed = nameWords(text);
-    // Nothing to go on yet, or it's the search already on screen.
-    if (typed.join("").length < 2 || text === q) return drawHints([]);
+    // Nothing to go on yet, or it's the search already on screen, or it's a link and not a name.
+    if (typed.join("").length < 2 || text === q || isLink(text)) return drawHints([]);
     // Your own places are on the phone, so they show without waiting for the server.
     const { saved, looked } = yours();
     const own = [...saved, ...looked].filter((p) => typed.every((w) => nameWords(p.name).join(" ").includes(w)));
@@ -411,7 +419,7 @@ async function showHome(q) {
     h("header", { class: "top" }, brand()),
     !q && h("div", { class: known ? "hero brief" : "hero" },
       h("h1", null, "Know what to get before you sit down."),
-      !known && h("p", null, "Pick a restaurant off the map or type its name. It reads the Google reviews and tells you which dish people keep ordering, and how many of them said so."),
+      !known && h("p", null, "Pick a restaurant off the map, type its name, or paste its link from Google Maps. It reads the Google reviews and tells you which dish people keep ordering, and how many of them said so."),
     ),
     // The map comes first: most of the time you're standing outside somewhere, deciding.
     !q && h("a", { class: "nearby", href: "/near", "data-link": true }, "Places near me"),
@@ -422,8 +430,16 @@ async function showHome(q) {
   );
 
   if (q) {
-    await search(q, results, under, me);
+    await search(q, results, under, me, { at: params.get("at"), pick: params.get("pick") });
     return;
+  }
+  // Sent here from another app's Share button, once this is on the home screen. Maps sends the
+  // place's name and its link as one piece of text.
+  const shared = ["url", "text", "title"].map((k) => params.get(k)).filter(Boolean).join(" ").trim();
+  if (shared) {
+    history.replaceState(history.state, "", "/");
+    if (isLink(shared)) openLink(shared, under, me);
+    else return go(`/?q=${encodeURIComponent(shared.slice(0, 80))}`, true);
   }
   if (matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true });
 
@@ -479,8 +495,32 @@ function withSpot(params, fresh) {
 // What searches found this visit. Going back to a list of results shows it at once, then checks it is still right.
 const found = new Map();
 
-async function search(q, results, under, me) {
-  const ask = `/api/search?${withSpot({ q }, 6 * 3600_000)}`;
+/** Does this text have a web address in it? Then it isn't a name. The server says whether it's one from Google Maps. */
+const isLink = (text) => /https?:\/\/\S|(?:^|\s)(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.|maps\.)?google\.[a-z.]+\/maps)/i.test(text);
+
+/**
+ * Opens the place a Google Maps link is for. One we know opens at once. One we don't is searched
+ * for by the name and spot in the link, and `search` opens it when it turns up.
+ */
+async function openLink(text, under, me) {
+  under.replaceChildren("Opening that link…");
+  const { ok, data } = await api("/api/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  if (me !== view) return;
+  if (!ok) return under.replaceChildren(data.message ?? "Couldn't open that link. Type the restaurant's name instead.");
+  if (data.slug) return go(`/r/${data.slug}`);
+  const to = new URLSearchParams({ q: data.q });
+  if (data.at) to.set("at", data.at);
+  if (data.cid) to.set("pick", data.cid);
+  go(`/?${to}`);
+}
+
+/**
+ * `from` is set when the search came out of a link: `at` is where the link says the place is, which
+ * beats where the visitor is, and `pick` is the place it meant, opened without asking "Which one?".
+ */
+async function search(q, results, under, me, from = {}) {
+  const [lat, lng] = /^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(from.at ?? "") ? from.at.split(",") : [];
+  const ask = `/api/search?${lat ? new URLSearchParams({ q, lat, lng }) : withSpot({ q }, 6 * 3600_000)}`;
   const draw = ({ ok, status, data }) => {
     if (!ok) {
       results.replaceChildren(
@@ -508,6 +548,13 @@ async function search(q, results, under, me) {
   if (me !== view) return;
   // A failed check doesn't wipe a list that is already on screen.
   if (answer.ok) found.set(ask, answer);
+  // The place the link was for is among them: that's the answer, so the list is skipped. It takes
+  // the list's place in the history, so Back doesn't land on a page that jumps forward again.
+  const meant = answer.ok && from.pick ? (answer.data.places ?? []).find((p) => p.cid === from.pick) : null;
+  if (meant) {
+    carry(meant);
+    return go(`/r/${meant.slug}`, true);
+  }
   if (answer.ok || !found.has(ask)) draw(answer);
   settle();
 }
@@ -517,7 +564,9 @@ function nearMe(q) {
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       store.set("cw:spot", { lat: pos.coords.latitude.toFixed(3), lng: pos.coords.longitude.toFixed(3), at: Date.now() });
-      route();
+      // A search that came from a link looks where the link said. Asking for "near me" lets go of that.
+      if (new URLSearchParams(location.search).has("at")) go(`/?q=${encodeURIComponent(q)}`, true);
+      else route();
     },
     () => toast("Couldn't get your location. Add the city instead."),
     { maximumAge: 600_000, timeout: 8000 },

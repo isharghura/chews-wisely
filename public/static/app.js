@@ -189,6 +189,9 @@ function paint(...kids) {
 // ---------- Getting around
 
 let view = 0; // bumps on every navigation, so a slow answer never paints over a newer page
+// The server writes a read place's answer into the page, for search engines and for the moment
+// before this script runs. True until the first page is drawn over it.
+let served = app.childElementCount > 0;
 
 // Going back to a list should put you where you left it. The browser can't do that by itself here:
 // when it tries, the list hasn't been fetched yet and the page is too short to scroll. So every step
@@ -271,7 +274,9 @@ function route() {
   leaveMap?.();
   leaveMap = null;
   const m = location.pathname.match(/^\/r\/([^/]+)\/?$/);
-  if (m) showPlace(decodeURIComponent(m[1]));
+  const drawn = served;
+  served = false;
+  if (m) showPlace(decodeURIComponent(m[1]), drawn);
   else if (/^\/near\/?$/.test(location.pathname)) showNear();
   else showHome(new URLSearchParams(location.search).get("q") ?? "");
 }
@@ -1078,7 +1083,7 @@ function sentWithPage(cid) {
   }
 }
 
-async function showPlace(slug) {
+async function showPlace(slug, drawn = false) {
   const me = view;
   if (slug === "sample") {
     const res = await fetch("/static/sample.json").then((r) => r.json()).catch(() => null);
@@ -1094,8 +1099,9 @@ async function showPlace(slug) {
   }
   const sent = sentWithPage(cid);
   if (sent) return showAnalysis(sent.analysis, sent.stale && sent.canRead, sent);
-  if (known) paint(topBar(known), placeHead(known), waiting().el);
-  else paint(topBar({ name: "" }), h("p", { class: "note" }, "Opening…"));
+  // What the server drew stays up while we ask: it beats a page that says "Opening…".
+  if (!drawn && known) paint(topBar(known), placeHead(known), waiting().el);
+  else if (!drawn) paint(topBar({ name: "" }), h("p", { class: "note" }, "Opening…"));
 
   const { ok, data } = await api(`/api/place/${cid}`);
   if (me !== view) return;

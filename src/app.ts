@@ -6,6 +6,7 @@ import { adjusted, inUsuals, summarize, SUMMARY_VERSION, usualOf, valueOf, type 
 import { dayName, localNow, openAt, stretches, zoneAt } from "./hours.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
+import { answerHtml, describe, esc, isCrawler, lowerFirst, pathOf } from "./page.ts";
 import { OutForToday, outForToday, type Ask } from "./tag.ts";
 import { clean, dishKey, fold, looseLike, nameHas, slug, words } from "./text.ts";
 import type { Analysis, Dish, Place } from "./types.ts";
@@ -64,7 +65,21 @@ const source = (env: Bindings) => ({ key: env.SERPAPI_KEY, url: env.SOURCE_URL }
 const cap = (env: Bindings) => Number(env.SERP_MONTHLY_CAP) || DEFAULT_CAP;
 const callsLeft = async (env: Bindings) => cap(env) - (await used(env.DB, `source:${month()}`, "all"));
 
-const fail = (c: C, status: 400 | 404 | 429 | 502 | 503, error: string, message: string) => c.json({ error, message }, status);
+const fail = (c: C, status: 400 | 403 | 404 | 429 | 502 | 503, error: string, message: string) => c.json({ error, message }, status);
+
+// ---------- Counting what happens
+// The site can only read so many new places, and without this there is no way to tell how often
+// that gets in someone's way. So each day keeps one number per kind of thing: answers shown,
+// places read, and each time somebody was turned away and why. They are counts and nothing else:
+// no visitor, no place, no search words. `npm run tally` prints them.
+
+/** A search engine reading the site isn't a visitor, and must never set off a read. */
+const crawler = (c: C) => isCrawler(c.req.header("User-Agent"));
+
+function tally(c: C, what: string) {
+  if (crawler(c)) return;
+  c.executionCtx.waitUntil(bump(c.env.DB, `tally:${today()}`, what).catch(() => {}));
+}
 
 function sourceFailure(c: C, e: unknown) {
   if (e instanceof SourceError) {
@@ -119,14 +134,19 @@ app.get("/api/search", async (c) => {
   let places: Place[] | null = null;
   const saved = await c.env.DB.prepare("SELECT json, created_at FROM searches WHERE key = ?").bind(key).first<{ json: string; created_at: string }>();
   if (saved && Date.now() - Date.parse(saved.created_at) < SEARCH_FRESH) places = JSON.parse(saved.json);
+  if (places) tally(c, "search:saved");
 
   if (!places) {
     if (!c.env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
     const who = await visitor(c);
     if ((await used(c.env.DB, `search:${today()}`, who)) >= DAILY_SEARCHES) {
+      tally(c, "search:slow_down");
       return fail(c, 429, "slow_down", "That's a lot of searching for one day. Come back tomorrow.");
     }
-    if ((await callsLeft(c.env)) < 1) return fail(c, 429, "budget", "This month's free lookups are used up. Places already read still work.");
+    if ((await callsLeft(c.env)) < 1) {
+      tally(c, "search:budget");
+      return fail(c, 429, "budget", "This month's free lookups are used up. Places already read still work.");
+    }
 
     let spent = 0;
     try {
@@ -142,6 +162,7 @@ app.get("/api/search", async (c) => {
       c.env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, 1) ON CONFLICT (bucket, who) DO UPDATE SET n = n + 1").bind(`search:${today()}`, who),
       ...savePlaces(c.env.DB, places, t, 0),
     ]);
+    tally(c, "search");
   }
 
   const tops = await topDishes(c.env.DB, places.map((p) => p.cid));
@@ -305,9 +326,11 @@ app.post("/api/near", async (c) => {
   if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
   const who = await visitor(c);
   if ((await used(env.DB, `area:${today()}`, who)) >= DAILY_AREAS) {
+    tally(c, "area:slow_down");
     return nearAnswer(c, at, ring, "That's all the looking around for one day. These are the places already known here.");
   }
   if ((await callsLeft(env)) <= KEEP_FOR_READS) {
+    tally(c, "area:budget");
     return nearAnswer(c, at, ring, "This month's free lookups are nearly gone, so the map can only show places it already knows.");
   }
 
@@ -326,6 +349,7 @@ app.post("/api/near", async (c) => {
     env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, 1) ON CONFLICT (bucket, who) DO UPDATE SET n = n + 1").bind(`area:${today()}`, who),
     ...savePlaces(env.DB, places, t, 1),
   ]);
+  tally(c, "area");
   return nearAnswer(c, at, ring);
 });
 
@@ -382,6 +406,7 @@ app.get("/api/place/:cid", async (c) => {
   const { place, analysis, stale, kept } = await load(c.env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
   const running = !analysis && !!(await c.env.DB.prepare("SELECT 1 FROM running WHERE cid = ? AND started_at > ?").bind(cid, Date.now() - 120_000).first());
+  if (analysis) tally(c, "answer");
   return c.json({ place, analysis, stale, running, canRead: kept || !!c.env.SERPAPI_KEY, ...(analysis ? await about(c, place) : {}) });
 });
 
@@ -471,6 +496,12 @@ app.post("/api/place/:cid/read", async (c) => {
   const { place, analysis, stale, kept, previous } = await load(env.DB, cid);
   if (!place) return fail(c, 404, "unknown_place", "Can't find that place. Search for it by name.");
   if (analysis && !stale) return c.json({ done: true, analysis, ...(await about(c, place)) });
+  // The page asks for a read as soon as it opens on a place without one. A crawler that runs the
+  // page like a browser would spend the month's lookups that way, so it gets what's here or nothing.
+  if (crawler(c)) {
+    const have = analysis ?? previous;
+    return have ? c.json({ done: true, analysis: have, ...(await about(c, place)) }) : fail(c, 403, "robot", "New places are read for people, not for programs. Places already read are open to all.");
+  }
 
   // Reviews we already hold can be counted again for free. Only a fresh fetch is rationed.
   const saved = kept && !stale ? await keptReviews(env.DB, cid) : null;
@@ -479,6 +510,7 @@ app.post("/api/place/:cid/read", async (c) => {
   const model = env.AI_MODEL || DEFAULT_MODEL;
   if (saved?.tags?.v !== TAGS_VERSION && (await modelIsOut(env, model))) {
     // A count done the old way beats a closed door. The next visit after the model is back counts it again.
+    tally(c, previous ? "read:out:old" : "read:out");
     if (previous) return c.json({ done: true, analysis: previous, ...(await about(c, place)) });
     return fail(c, 429, "out", new OutForToday().message);
   }
@@ -486,9 +518,11 @@ app.post("/api/place/:cid/read", async (c) => {
   if (!saved) {
     if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
     if ((await used(env.DB, `read:${today()}`, who)) >= DAILY_LOOKUPS) {
+      tally(c, "read:slow_down");
       return fail(c, 429, "slow_down", `You can have ${DAILY_LOOKUPS} new places read a day. Places already read are always open.`);
     }
     if ((await callsLeft(env)) < CALLS_PER_LOOKUP) {
+      tally(c, "read:budget");
       return fail(c, 429, "budget", "This month's free lookups are used up. Places already read still work.");
     }
   }
@@ -531,12 +565,14 @@ app.post("/api/place/:cid/read", async (c) => {
         // Only a fresh fetch counts against the visitor's day.
         env.DB.prepare("INSERT INTO usage (bucket, who, n) VALUES (?, ?, ?) ON CONFLICT (bucket, who) DO UPDATE SET n = n + excluded.n").bind(`read:${today()}`, who, saved ? 0 : 1),
       ]);
+      tally(c, saved ? "recount" : "read");
       send({ done: true, analysis: result, ...(await about(c, place, summary).catch(() => ({}))) });
     } catch (e) {
       console.error("read", cid, e);
       if (e instanceof OutForToday) {
         // Remember it, so the next visitor is told before anything is spent.
         await markOut(env.DB);
+        tally(c, previous ? "read:out:old" : "read:out");
         if (previous) send({ done: true, analysis: previous, ...(await about(c, place).catch(() => ({}))) });
         else send({ error: "out", message: e.message });
         return;
@@ -546,6 +582,7 @@ app.post("/api/place/:cid/read", async (c) => {
         : e instanceof SourceError ? "Couldn't reach Google Maps reviews just now. Try again in a minute."
         : e instanceof Error && /couldn't be read/.test(e.message) ? e.message
         : "Something went wrong reading the reviews. Try again in a minute.";
+      tally(c, "read:failed");
       send({ error: "failed", message });
     } finally {
       await Promise.allSettled([
@@ -633,52 +670,88 @@ app.get("/api/recent", async (c) => {
   return c.json({ places, known, searchOn: !!c.env.SERPAPI_KEY }, 200, { "Cache-Control": "private, max-age=60" });
 });
 
-// ---------- Share links: the same page, with a preview card that names the dish
-
-const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+// ---------- A place's page: the same page, with the answer written into it
+// A read place goes out with its title, a line for search results, the answer as HTML and the
+// answer as data. Everything else under /r/ is marked as not worth a search engine's time.
 
 app.get("/r/:slug", async (c) => {
   const page = await c.env.ASSETS.fetch(new URL("/", c.req.url));
+  const origin = new URL(c.req.url).origin;
   const cid = c.req.param("slug").split("-").pop() ?? "";
-  if (!validCid(cid)) return page;
+  const add = (html: string) => ({ element: (e: Element) => void e.append(html, { html: true }) });
+  /** Nothing here to find by searching: the made-up example, a place nobody has read, an address that leads nowhere. */
+  const thin = (status: 200 | 404) =>
+    new HTMLRewriter().on("head", add('<meta name="robots" content="noindex">')).transform(new Response(page.body, { status, headers: page.headers }));
+
+  if (!validCid(cid)) return thin(c.req.param("slug") === "sample" ? 200 : 404);
   let stored: Stored;
   try {
     stored = await load(c.env.DB, cid);
   } catch {
     return page;
   }
-  const { place, analysis } = stored;
-  if (!place) return page;
-  // A read place goes out with its answer inside the page, the same thing /api/place would say,
-  // so whoever opens the link sees the dish without waiting on a second request.
+  const { place } = stored;
+  if (!place) return thin(404);
+  // A count done the old way is still a true answer. It is what the page says until someone opens
+  // it and sets off the new count, and a search engine never does that.
+  const analysis = stored.analysis ?? stored.previous;
+  // The answer also goes out as data, the same thing /api/place would say, so whoever opens the
+  // link sees the dish without waiting on a second request.
+  const data = stored.analysis ?? (crawler(c) ? stored.previous : null);
   let sent: string | null = null;
-  if (analysis) {
+  if (data) {
     try {
       // `at` is when this was put together. The page won't use a copy the browser has kept for long.
-      const all = { at: Date.now(), place, analysis, stale: stored.stale, running: false, canRead: stored.kept || !!c.env.SERPAPI_KEY, ...(await about(c, place)) };
+      const all = { at: Date.now(), place, analysis: data, stale: stored.stale, running: false, canRead: stored.kept || !!c.env.SERPAPI_KEY, ...(await about(c, place)) };
       // "<" is written the long way, so nothing in a review can close the script tag it sits in.
       sent = JSON.stringify(all).replace(/</g, "\\u003c");
+      tally(c, "answer");
     } catch {
       // The page asks for it instead.
     }
   }
   const top = analysis?.dishes[0];
   const title = top ? `At ${place.name}, get the ${lowerFirst(top.name)}` : `What to order at ${place.name}`;
-  const description = top
+  const card = top
     ? `Praised in ${top.fans + (top.general?.fans ?? 0)} of ${analysis!.reviewsRead} reviews read. The full ranking, photos and what to skip, on Chews Wisely.`
     : "The dish to get, why, and how many people back it. On Chews Wisely.";
   const image = top?.photos[0]?.url ?? new URL("/static/og.png", c.req.url).href;
   const set = (value: string) => ({ element: (e: Element) => void e.setAttribute("content", value) });
-  return new HTMLRewriter()
+  // Any "/r/whatever-<id>" opens this page, so search engines are told which address is the real one.
+  const real = `${origin}${pathOf(place)}`;
+  const rewriter = new HTMLRewriter()
     .on("title", { element: (e) => void e.setInnerContent(`${title} · Chews Wisely`) })
-    .on('meta[name="description"]', set(description))
+    // Search results get the longer line, which names the dish. Share cards keep the short one: their title already has it.
+    .on('meta[name="description"]', set(analysis ? describe(analysis) : card))
     .on('meta[property="og:title"]', set(title))
-    .on('meta[property="og:description"]', set(description))
+    .on('meta[property="og:description"]', set(card))
     .on('meta[property="og:image"]', set(image))
-    .on('meta[property="og:url"]', set(c.req.url))
-    .on("body", { element: (e) => void (sent && e.append(`<script type="application/json" id="boot">${sent}</script>`, { html: true })) })
-    .transform(page);
+    .on('meta[property="og:url"]', set(real))
+    .on("head", add(analysis ? `<link rel="canonical" href="${esc(real)}">` : '<meta name="robots" content="noindex">'))
+    .on("body", { element: (e) => void (sent && e.append(`<script type="application/json" id="boot">${sent}</script>`, { html: true })) });
+  if (analysis) rewriter.on("main#app", { element: (e) => void e.setInnerContent(answerHtml(analysis), { html: true }) });
+  return rewriter.transform(page);
 });
+
+// ---------- For search engines: where the read places are, and what to leave alone
+
+app.get("/sitemap.xml", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  // Only places with a dish to name. "No clear dish here" isn't worth sending anyone to.
+  const { results } = await c.env.DB.prepare(
+    "SELECT p.cid, p.name, a.created_at FROM analyses a JOIN places p ON p.cid = a.cid WHERE a.top_dish IS NOT NULL ORDER BY a.created_at DESC LIMIT 5000",
+  ).all<{ cid: string; name: string; created_at: string }>();
+  const urls = results.map((r) => `<url><loc>${esc(`${origin}${pathOf(r)}`)}</loc><lastmod>${esc(r.created_at.slice(0, 10))}</lastmod></url>`);
+  return c.body(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n<url><loc>${esc(origin)}/</loc></url>\n${urls.join("\n")}\n</urlset>\n`, 200, {
+    "Content-Type": "application/xml; charset=utf-8",
+    "Cache-Control": "public, max-age=3600",
+  });
+});
+
+// A search made by a crawler would spend a lookup, so "?q=" is off limits, and so is everything the page asks for behind the scenes.
+app.get("/robots.txt", (c) =>
+  c.text(`User-agent: *\nDisallow: /api/\nDisallow: /*?q=\n\nSitemap: ${new URL(c.req.url).origin}/sitemap.xml\n`, 200, { "Cache-Control": "public, max-age=3600" }),
+);
 
 app.notFound((c) => c.json({ error: "not_found", message: "Nothing here." }, 404));
 

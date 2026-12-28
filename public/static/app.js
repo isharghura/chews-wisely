@@ -611,7 +611,9 @@ function outForToday(place) {
   const back = new Date();
   back.setUTCHours(24, 0, 0, 0);
   const at = back.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  message(place, "That's all for today.", `The free AI that reads the reviews has hit its daily limit. It resets at ${at}. Places that are already read still open.`);
+  // Just after the reset time it can take a little while to come back.
+  const when = new Date().getUTCHours() === 0 ? "It should be back within the hour." : `It resets around ${at}.`;
+  message(place, "That's all for today.", `The free AI that reads the reviews has hit its daily limit. ${when} Places that are already read still open.`);
 }
 
 async function read(place, alreadyRunning, me) {

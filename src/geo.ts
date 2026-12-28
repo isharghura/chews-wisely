@@ -32,6 +32,9 @@ export const RINGS = [
   { minutes: 5, metres: 300, zoom: 18 },
   { minutes: 10, metres: 600, zoom: 17 },
   { minutes: 20, metres: 1200, zoom: 16 },
+  // Past a 20 minute walk most people drive. Google still only gives twenty places, so this ring is the
+  // best known ones in a much bigger area, plus anything already seen there on a smaller ring.
+  { minutes: 40, metres: 2450, zoom: 15 },
 ] as const;
 export type Ring = (typeof RINGS)[number];
 

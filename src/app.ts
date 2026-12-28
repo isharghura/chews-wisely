@@ -3,7 +3,7 @@ import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./a
 import { fromName } from "./diet.ts";
 import { now, type Bindings } from "./env.ts";
 import { adjusted, inUsuals, summarize, SUMMARY_VERSION, usualOf, valueOf, type Summary, type Usual } from "./facts.ts";
-import { dayName, localNow, openAt } from "./hours.ts";
+import { dayName, localNow, openAt, stretches } from "./hours.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
 import { OutForToday, outForToday, type Ask } from "./tag.ts";
@@ -393,8 +393,14 @@ function hoursNow(c: C, place: Place) {
   const clock = localNow((c.req.raw as Request & { cf?: { timezone?: string } }).cf?.timezone);
   // Google's flag for a place that has shut for now beats its usual hours.
   if (!clock || !place.hours || /\b(temporarily|permanently) closed\b/i.test(place.open ?? "")) return null;
-  const today = Object.entries(place.hours).find(([k]) => k.toLowerCase() === dayName(clock.day))?.[1];
-  return today ? { open: openAt(place.hours, clock.day, clock.minute), today } : null;
+  const on = (day: number) => Object.entries(place.hours!).find(([k]) => k.toLowerCase() === dayName(day))?.[1];
+  const today = on(clock.day);
+  if (!today) return null;
+  // The same hours as minutes after midnight, so the page can draw the day. A place still open
+  // from last night shows as a stretch that starts at midnight.
+  const spans = stretches(today);
+  const late = (stretches(on(clock.day - 1) ?? "") ?? []).filter(([, to]) => to > 1440).map(([, to]) => [0, to - 1440]);
+  return { open: openAt(place.hours, clock.day, clock.minute), today, spans: spans ? [...late, ...spans] : null, minute: clock.minute };
 }
 
 /** What goes beside a read on the place's page: reviewers' answers, today's hours, and its price against the usual around it. */

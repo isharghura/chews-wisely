@@ -28,9 +28,19 @@ test("reviewers' answers are boiled down, and thin ones are left out", () => {
   const f = factsOf(reviews);
   assert.deepEqual(f.food, { avg: 4.5, n: 6 });
   assert.deepEqual(f.service, { avg: 4, n: 6 });
-  assert.deepEqual(f.spend, { currency: "CA$", typical: 25, label: "CA$20–30", n: 5 });
-  assert.deepEqual(f.noise, { answer: "Quiet, easy to talk", n: 2, of: 5 });
-  assert.deepEqual(f.wait, { answer: "No wait", n: 2, of: 4 });
+  assert.deepEqual(f.spend, {
+    currency: "CA$", typical: 25, label: "CA$20–30", n: 5,
+    // The spread, cheapest first, for the little chart on the page.
+    dist: [{ label: "CA$10–20", n: 1 }, { label: "CA$20–30", n: 2 }, { label: "CA$30–40", n: 1 }, { label: "CA$100+", n: 1 }],
+    at: 1,
+  });
+  // Google's older, wider brackets and its newer, narrower ones turn up side by side. The narrow ones fold into the wide.
+  const mixed = factsOf(["$20–30", "$30–50", "$30–40", "$40–50", "$50–100", "$70–80", "$100+"].map((price_per_person) => review({ price_per_person })));
+  assert.deepEqual(mixed.spend?.dist, [{ label: "$20–30", n: 1 }, { label: "$30–50", n: 3 }, { label: "$50–100", n: 2 }, { label: "$100+", n: 1 }]);
+  assert.equal(mixed.spend?.at, 1, "the middle answer is $30–50's bar");
+  // Where the middle answer sits on its scale: second of five for noise, first of five for the wait.
+  assert.deepEqual(f.noise, { answer: "Quiet, easy to talk", n: 2, of: 5, step: 1, steps: 5 });
+  assert.deepEqual(f.wait, { answer: "No wait", n: 2, of: 4, step: 0, steps: 5 });
   assert.equal(f.parking, null, "one real answer is not enough");
   assert.equal(f.meal, null);
   assert.equal(f.patio, 1);

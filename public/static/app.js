@@ -124,6 +124,9 @@ function bestFit(dishes, diets) {
   return i < 0 ? null : { dish: dishes[i], index: i, fit: all[i], fitting: all.filter((f) => f.state === "y").length };
 }
 
+/** The mark beside a diet note: a dot for fits, a cross for doesn't, a ring for can't tell. */
+const FIT_CLASS = { y: "yes", n: "no", "?": "maybe" };
+
 const DIET_WARNING = "Diet notes come from dish names and how these dishes are usually made, not from this kitchen. With an allergy, always ask the staff.";
 
 let dietOpen = false; // keeps the list open while you tick more than one
@@ -319,7 +322,7 @@ function nearMe(q) {
 // ---------- Near me: a map with a pin you can move
 
 // The same three rings the server knows: minutes on foot, and how far that is in a straight line.
-const RINGS = [{ minutes: 5, metres: 300 }, { minutes: 10, metres: 600 }, { minutes: 20, metres: 1200 }];
+const RINGS = [{ minutes: 5, metres: 300 }, { minutes: 10, metres: 600 }, { minutes: 20, metres: 1200 }, { minutes: 40, metres: 2450 }];
 // The folder is named for the version, so browsers can keep these files for good.
 const MAP_FILES = "/static/vendor/maplibre-6.23.1";
 const AROUND_THE_WORLD = 40_075_016.686; // metres, at the equator
@@ -520,7 +523,9 @@ async function showNear() {
           map.easeTo({ center: c, zoom: zoomFor(c.lat) }); // ends in a "moveend", which fetches the list
         } }, r.minutes),
       ),
-      " minute walk",
+      " min walk",
+      // Past twenty minutes most people drive, so say what that comes to.
+      ring.minutes > 20 && h("span", { class: "car" }, `About ${Math.round((ring.metres * 1.4) / 400) + 2} min by car.`),
     );
   };
 
@@ -735,15 +740,50 @@ async function firstSpot() {
 
 // ---------- One restaurant
 
-function placeHead(place, extra) {
+/** "10 PM" or "5:30 PM" from minutes after midnight. Past 1440 is tomorrow morning. */
+const clockText = (m) => {
+  const t = ((m % 1440) + 1440) % 1440;
+  const hr = Math.floor(t / 60);
+  return `${hr % 12 || 12}${t % 60 ? `:${String(t % 60).padStart(2, "0")}` : ""} ${hr < 12 ? "AM" : "PM"}`;
+};
+
+/** "Open until 10 PM" or "Closed, opens 5 PM", from today's hours and the visitor's own clock. */
+function openState(hours) {
+  if (!hours) return null;
+  if (!hours.spans) return hours.open == null ? null : { open: hours.open, text: hours.open ? "Open now" : "Closed right now" };
+  const now = hours.minute;
+  const cur = hours.spans.find(([a, b]) => now >= a && now < b);
+  if (cur) return { open: true, text: cur[0] === 0 && cur[1] >= 1440 ? "Open 24 hours" : `Open until ${clockText(cur[1])}` };
+  const next = hours.spans.filter(([a]) => a > now).sort((x, y) => x[0] - y[0])[0];
+  return { open: false, text: next ? `Closed, opens ${clockText(next[0])}` : "Closed for today" };
+}
+
+/** Five stars, filled as far as the rating goes. */
+const starBar = (rating) => h("span", { class: "stars", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(0, Math.min(5, rating)) * 20}%` }));
+
+function placeHead(place, extra, more = null) {
   const maps = place.cid && /^[0-9a-f]+$/.test(place.cid) ? `https://maps.google.com/?cid=${BigInt("0x" + place.cid)}` : null;
+  const spot = more?.spot ?? place;
+  const far = gettingThere(spot);
+  const state = openState(more?.hours);
+  const farEl = (text) => h("span", { title: "A guess from the distance. Directions has the real route." }, text);
+  const stateEl = state && h("span", { class: `state ${state.open ? "open" : "shut"}` }, state.text);
+  // The three things you check before setting out: is it any good, how far, is it open.
+  const quick = [
+    place.rating && h("span", { title: "Rating on Google" }, starBar(place.rating), h("b", null, place.rating.toFixed(1)), place.reviews ? h("span", { class: "n" }, `(${n(place.reviews)})`) : null),
+    far && farEl(far),
+    stateEl,
+  ].filter(Boolean);
+  const quickEl = h("p", { class: "quick" }, quick);
+  // No pin from the map this visit. The time is slotted in if the browser can say where you are without asking.
+  if (!far) fromHere(spot).then((t) => t && quickEl.insertBefore(farEl(t), stateEl || null));
   return h("div", { class: "place" },
     h("h1", null, place.name),
-    h("p", { class: "meta" },
-      [place.type, place.address].filter(Boolean).join(" · "),
-      place.rating ? h("span", null, (place.type || place.address ? " · " : "") + stars(place) + (place.reviews ? ` (${plural(place.reviews, "review")})` : "")) : null,
-      maps && h("span", null, " · ", h("a", { href: maps, target: "_blank", rel: "noopener" }, "Map")),
-      place.address && h("span", null, " · ", h("a", { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${place.name}, ${place.address}`)}`, target: "_blank", rel: "noopener" }, "Directions")),
+    quickEl,
+    (place.type || place.address) && h("p", { class: "meta" }, [place.type, place.address].filter(Boolean).join(" · ")),
+    (maps || place.address) && h("p", { class: "go" },
+      maps && h("a", { href: maps, target: "_blank", rel: "noopener" }, "Map"),
+      place.address && h("a", { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${place.name}, ${place.address}`)}`, target: "_blank", rel: "noopener" }, "Directions"),
     ),
     // Hours go stale, but a closure is worth knowing before you set out.
     /\b(temporarily|permanently) closed\b/i.test(place.open ?? "") && h("p", { class: "flag" }, `Google lists this place as ${place.open.toLowerCase()}.`),
@@ -954,7 +994,7 @@ function pick(a, best = null) {
     h("p", { class: "label" }, "Get the"),
     h("h2", null, top.name),
     h("p", { class: "verdict" }, verdict),
-    best && h("p", { class: `fit ${best.fit.state === "y" ? "yes" : ""}` }, best.fit.state === "y" ? `${best.fit.note}.` : `${best.fit.note}. Ask before you order.`),
+    best && h("p", { class: `fit ${FIT_CLASS[best.fit.state]}` }, best.fit.state === "y" ? `${best.fit.note}.` : `${best.fit.note}. Ask before you order.`),
     hero && h("button", { class: "shot", type: "button", "aria-label": `Photo from a review that mentions ${top.name}`, onclick: () => openViewer(top.photos, 0) }, img(hero.url, 1000, ".shot")),
     h("div", { class: "count" }, h("div", { class: "n" }, n(backers(top))), praise(top, a.reviewsRead)),
     googleLine(top),
@@ -967,7 +1007,7 @@ function pick(a, best = null) {
 
 function rankRow(d, pos, a, fit = null) {
   const most = a.dishes[0].fans || 1;
-  const li = h("li", { class: fit?.state === "n" ? "off" : null });
+  const li = h("li");
   const more = h("div", { class: "more", hidden: true });
   const row = h("button", { class: "row", type: "button", "aria-expanded": "false", onclick: () => {
     const open = more.hidden;
@@ -988,7 +1028,7 @@ function rankRow(d, pos, a, fit = null) {
     h("span", { class: "pos" }, pos),
     h("span", { class: "txt" },
       h("span", { class: "name" }, d.name),
-      fit && h("span", { class: `fitnote ${fit.state === "y" ? "yes" : ""}` }, fit.note),
+      fit && h("span", { class: `fitnote ${FIT_CLASS[fit.state]}` }, fit.note),
       h("span", { class: "stat" }, h("b", null, n(d.fans)), h("span", { class: "meter", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(6, (d.fans / most) * 100)}%` })), d.fans === 1 ? "praises it" : "praise it"),
       d.quotes[0] && h("span", { class: "peek" }, `\u201c${d.quotes[0].text}\u201d`),
     ),
@@ -1030,54 +1070,116 @@ function gettingThere(place) {
     // no map visit this session
   }
   if (!pin || typeof pin.lat !== "number" || typeof place?.lat !== "number") return null;
-  const m = metresBetween(pin, place);
+  return timesBetween(pin, place);
+}
+
+function timesBetween(from, place) {
+  const m = metresBetween(from, place);
   if (m > 30000) return null;
   const walk = Math.max(1, Math.round((m * 1.3) / 80));
   const drive = Math.round((m * 1.4) / 400) + 2;
-  if (walk <= 12) return `About a ${walk} minute walk`;
-  return walk <= 45 ? `About a ${walk} minute walk, or ${drive} by car` : `About ${drive} minutes by car`;
+  if (walk <= 12) return `${walk} min walk`;
+  return walk <= 45 ? `${walk} min walk, ${drive} by car` : `${drive} min by car`;
 }
 
+/**
+ * For a place opened without the map, by name or from a link. If the browser already has leave to
+ * share where you are, the times come from there. It never asks: a question about your location
+ * the moment you open a restaurant's page would be rude.
+ */
+async function fromHere(place) {
+  if (typeof place?.lat !== "number" || !navigator.permissions || !navigator.geolocation) return null;
+  try {
+    const leave = await navigator.permissions.query({ name: "geolocation" });
+    if (leave.state !== "granted") return null;
+    const at = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, { maximumAge: 300000, timeout: 6000 }));
+    return timesBetween({ lat: at.coords.latitude, lng: at.coords.longitude }, place);
+  } catch {
+    return null;
+  }
+}
+
+// ---------- The place, drawn
+// Small figures, each one thing: a bar filled to a share, bars that climb to a level, the day with
+// the open hours marked. Every one sits beside its number in words, so nothing depends on the drawing.
+
+/** A thin bar filled to a share of its length. Green when more is better, plain when it's only a share. */
+const gauge = (share, plain = false) =>
+  h("span", { class: plain ? "gauge share" : "gauge", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(0, Math.min(1, share)) * 100}%` }));
+
+/** Bars that climb, filled up to a level: how loud it is, how long the wait, how hard to park. */
+const levelBars = (m) =>
+  m.steps ? h("span", { class: "level", "aria-hidden": "true" }, Array.from({ length: m.steps }, (_, i) => h("i", { class: i <= m.step ? "on" : null, style: `height:${6 + (i * 10) / Math.max(1, m.steps - 1)}px` }))) : null;
+
+/** Today from midnight to midnight, with the open hours filled in and a tick at the time it is now. */
+function dayStrip(hours) {
+  if (!hours.spans) return null;
+  const at = (m) => (Math.max(0, Math.min(1440, m)) / 1440) * 100;
+  return h("span", { class: "day", "aria-hidden": "true" },
+    hours.spans.map(([a, b]) => h("i", { style: `left:${at(a)}%;width:${at(b) - at(a)}%` })),
+    h("b", { style: `left:${at(hours.minute)}%` }),
+  );
+}
+
+/** What reviewers said they spent, one column per price bracket, the middle one picked out. */
+function spendCols(spend) {
+  const dist = spend.dist ?? [];
+  if (dist.length < 2) return null;
+  const most = Math.max(...dist.map((d) => d.n));
+  const mid = spend.at ?? dist.findIndex((d) => d.label === spend.label);
+  return h("span", { class: "spend", role: "img", style: `--n:${dist.length}`, "aria-label": dist.map((d) => `${d.label}: ${d.n}`).join(", ") },
+    h("span", { class: "cols" }, dist.map((d, i) => h("i", { class: i === mid ? "on" : null, title: `${d.label}: ${plural(d.n, "answer")}`, style: `height:${Math.max(8, (d.n / most) * 100)}%` }))),
+    // Only the ends are named. The headline already says which bracket is the middle one.
+    dist.length >= 4 && h("span", { class: "ends" }, h("span", null, dist[0].label), h("span", null, dist.at(-1).label)),
+  );
+}
+
+/** Google's wording, cut down to what fits a small heading. */
+const SHORT = [
+  [/^reservations? not required/i, "No need to book"], [/^reservations? recommended/i, "Best to book"], [/^reservations? required/i, "Book ahead"],
+  [/^plenty/i, "Easy to park"], [/^somewhat/i, "Takes some looking"], [/^difficult/i, "Hard to park"],
+];
+const short = (answer) => SHORT.find(([re]) => re.test(answer))?.[1] ?? answer.split(",")[0].replace(/ noise$/i, "");
+
 /** What reviewers told Google about their visit: scores, what they spent, how loud it was. Plus today's hours. */
-function thePlace(more, place) {
+function thePlace(more) {
   const f = more?.facts;
   if (!f) return null;
   const scores = [["Food", f.food], ["Service", f.service], ["Atmosphere", f.atmosphere]].filter(([, s]) => s);
-  const of = (m) => h("span", null, `${n(m.n)} of ${n(m.of)}`);
+  const of = (m) => `${n(m.n)} of ${n(m.of)}`;
   const hours = more.hours;
-  const far = gettingThere(more.spot ?? place);
+  const state = openState(hours);
   const dogs = f.dogs ?? { yes: 0, no: 0 };
-  const asked = scores.length > 0 || !!(f.spend || f.noise || f.wait || f.parking || f.meal || f.booking);
   const worth = f.worth ?? { yes: 0, no: 0 };
-  const worthText = [
-    worth.yes > 0 && `${n(worth.yes)} say good value or big portions`,
-    worth.no > 0 && `${n(worth.no)} say pricey or small portions`,
-  ].filter(Boolean).join(", ");
-  const rows = [
-    far && ["How far", `${far} from your pin`, null],
-    hours && ["Today", `${hours.open === false ? "Closed right now. " : hours.open ? "Open now. " : ""}${hours.today}`, null],
-    f.spend && ["Price", `${f.spend.label} a head${more.usuals ? `, ${more.usuals} ${more.usuals === 1 ? "usual" : "usuals"}` : ""}`, h("span", null, plural(f.spend.n, "answer"))],
-    worth.yes + worth.no >= 4 && ["Worth it?", worthText, h("span", null, "in reviews")],
-    f.noise && ["Noise", f.noise.answer, of(f.noise)],
-    f.wait && ["Wait", f.wait.answer, of(f.wait)],
-    f.booking && ["Booking", f.booking.answer, of(f.booking)],
-    // Only when reviewers bring it up. Most places get no row at all, which isn't a no.
-    dogs.no >= 2 && dogs.no >= dogs.yes ? ["Dogs", "Not allowed, reviewers say", h("span", null, plural(dogs.no, "review"))]
-      : dogs.yes >= 2 && ["Dogs", "Welcome, reviewers say", h("span", null, plural(dogs.yes, "review"))],
-    f.patio >= 2 && ["Outside", "Outdoor seating", h("span", null, `${n(f.patio)} mention it`)],
-    f.parking && ["Parking", f.parking.answer, of(f.parking)],
-    f.meal && ["Mostly", f.meal.answer, of(f.meal)],
+  const tile = (k, v, fig, c) => h("div", { class: "tile" }, h("span", { class: "k" }, k), h("b", { class: "v" }, v), fig && h("span", { class: "fig" }, fig), c && h("span", { class: "c" }, c));
+  const tiles = [
+    // Google's own wording goes underneath, unless it would only say the same thing twice.
+    hours && tile("Today", state?.text ?? hours.today, dayStrip(hours), state && !/^(closed|open 24 hours)$/i.test(hours.today.trim()) ? hours.today : null),
+    f.spend && tile("Price a head", f.spend.label, spendCols(f.spend),
+      [plural(f.spend.n, "answer"), more.usuals && `${more.usuals} ${more.usuals === 1 ? "usual" : "usuals"}`].filter(Boolean).join(" · ")),
+    worth.yes + worth.no >= 4 && tile("Worth it?",
+      worth.yes >= worth.no * 2 ? "Good value" : worth.no >= worth.yes * 2 ? "On the pricey side" : "Opinions split",
+      h("span", { class: "split", "aria-hidden": "true" }, worth.yes > 0 && h("i", { class: "yes", style: `flex:${worth.yes}` }), worth.no > 0 && h("i", { class: "no", style: `flex:${worth.no}` })),
+      h("span", { class: "key" }, h("span", { class: "yes" }, `${n(worth.yes)} good value`), h("span", { class: "no" }, `${n(worth.no)} pricey`))),
+    f.noise && tile("Noise", short(f.noise.answer), levelBars(f.noise), of(f.noise)),
+    f.wait && tile("Wait", f.wait.answer, levelBars(f.wait), of(f.wait)),
+    f.parking && tile("Parking", short(f.parking.answer), levelBars(f.parking), of(f.parking)),
+    f.booking && tile("Booking", short(f.booking.answer), gauge(f.booking.n / f.booking.of, true), of(f.booking)),
+    f.meal && tile("Mostly", f.meal.answer, gauge(f.meal.n / f.meal.of, true), of(f.meal)),
+    // Only when reviewers bring it up. Most places get no tile at all, which isn't a no.
+    dogs.no >= 2 && dogs.no >= dogs.yes ? tile("Dogs", "Not allowed", null, plural(dogs.no, "review")) : dogs.yes >= 2 && tile("Dogs", "Welcome", null, plural(dogs.yes, "review")),
+    f.patio >= 2 && tile("Outside", "Outdoor seating", null, `${n(f.patio)} mention it`),
   ].filter(Boolean);
-  if (!scores.length && !rows.length) return null;
+  if (!scores.length && !tiles.length) return null;
   const u = more.usual;
+  const asked = scores.length > 0 || !!(f.spend || f.noise || f.wait || f.parking || f.meal || f.booking);
   return h("section", null,
     h("h2", { class: "label" }, "The place"),
-    scores.length > 0 && h("div", { class: "scores" }, scores.map(([name, s]) => h("div", null, h("b", null, s.avg.toFixed(1)), name))),
-    rows.length > 0 && h("dl", { class: "facts" }, rows.map(([k, v, count]) => [h("dt", null, k), h("dd", null, v, count)])),
-    (asked || far) && h("p", { class: "fine" },
-      asked ? "Counts are from what reviewers answered when Google asked about their visit." : "",
-      far ? " Times are a guess from the distance. Directions, up top, has the real route." : "",
-      more.usuals && u ? ` One usual is what a meal for one typically costs within ${u.km ?? 2} km of here: about ${u.currency}${n(Math.round(u.amount))}, going by ${plural(u.places, "place")} read so far.` : "",
+    scores.length > 0 && h("div", { class: "scores" }, scores.map(([name, sc]) => h("div", null, h("b", null, sc.avg.toFixed(1)), name, gauge(sc.avg / 5)))),
+    tiles.length > 0 && h("div", { class: "tiles" }, tiles),
+    (asked || (more.usuals && u)) && h("p", { class: "fine" },
+      asked ? "From what reviewers told Google about their visit." : "",
+      more.usuals && u ? ` One usual is a typical meal for one within ${u.km ?? 2} km: about ${u.currency}${n(Math.round(u.amount))}.` : "",
     ),
   );
 }
@@ -1089,7 +1191,7 @@ function showAnalysis(a, canRefresh = false, more = null) {
   if (!a.sample) remember(place, top?.name);
 
   const refresh = canRefresh
-    ? h("span", null, " These reviews were read a while ago. ", h("button", { type: "button", onclick: () => read(place, false, view) }, "Read them again"), ".")
+    ? h("span", null, "These reviews were read a while ago. ", h("button", { type: "button", onclick: () => read(place, false, view) }, "Read them again"), ".")
     : null;
 
   // With a diet on, the pick is the best dish that fits it, and the rest say how they sit.
@@ -1105,7 +1207,7 @@ function showAnalysis(a, canRefresh = false, more = null) {
 
   paint(
     topBar(place, a),
-    placeHead(place, a.sample ? h("p", { class: "flag" }, "This is a made-up restaurant, here to show what a real answer looks like. Real ones come with reviewers' photos.") : null),
+    placeHead(place, a.sample ? h("p", { class: "flag" }, "This is a made-up restaurant, here to show what a real answer looks like. Real ones come with reviewers' photos.") : null, more),
     top && dietPicker(() => showAnalysis(a, canRefresh, more)),
     diets.length > 0 && top && !best && h("p", { class: "note" }, h("strong", null, `Nothing reviewers talk about here fits ${diets.length > 1 ? "your diet" : `a ${dietWords(diets)} diet`}. `), "This is what everyone else orders."),
     top
@@ -1138,15 +1240,21 @@ function showAnalysis(a, canRefresh = false, more = null) {
     a.tips.length > 0 && h("section", null, h("h2", { class: "label" }, "Know before you go"),
       h("ul", { class: "tips" }, a.tips.map((t) => h("li", null, t.text, t.count > 1 && h("span", null, plural(t.count, "review"))))),
     ),
-    thePlace(more, place),
+    thePlace(more),
     !top && a.photos.length > 0 && h("section", null, h("h2", { class: "label" }, "From reviewers"), photoStrip(a.photos, place.name)),
-    h("p", { class: "method" },
-      `Based on ${plural(a.reviewsRead, "Google review")}, the most relevant and the newest`,
-      a.newest ? ` (latest from ${monthYear(a.newest)})` : "",
-      `, read on ${dayMonth(a.createdAt)}.`,
-      place.reviews && place.reviews > a.reviewsRead ? ` The place has ${n(place.reviews)}, so the counts are a sample.` : "",
-      " An AI notes which dishes each review talks about, plain counting does the rest, and the quotes and photos are the reviewers' own.",
-      refresh,
+    h("div", { class: "method" },
+      // How much of the place's reviews this is, drawn, so nobody takes a sample for the whole.
+      place.reviews > a.reviewsRead && gauge(a.reviewsRead / place.reviews, true),
+      h("p", null,
+        place.reviews > a.reviewsRead ? `${n(a.reviewsRead)} of ${n(place.reviews)} Google reviews read` : `${plural(a.reviewsRead, "Google review")} read`,
+        a.newest ? ` · newest from ${monthYear(a.newest)}` : "",
+        ` · read ${dayMonth(a.createdAt)}`,
+      ),
+      h("details", null,
+        h("summary", null, "How the counting works"),
+        h("p", null, "The reviews read are the most relevant and the newest, so the counts are a sample. An AI notes which dishes each review talks about, plain counting does the rest, and the quotes and photos are the reviewers' own."),
+      ),
+      refresh && h("p", null, refresh),
     ),
   );
 }

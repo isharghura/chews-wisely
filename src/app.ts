@@ -3,7 +3,7 @@ import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./a
 import { fromName } from "./diet.ts";
 import { now, type Bindings } from "./env.ts";
 import { adjusted, inUsuals, summarize, SUMMARY_VERSION, usualOf, valueOf, type Summary, type Usual } from "./facts.ts";
-import { dayName, localNow, openAt, stretches } from "./hours.ts";
+import { dayName, localNow, openAt, stretches, zoneAt } from "./hours.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
 import { OutForToday, outForToday, type Ask } from "./tag.ts";
@@ -255,7 +255,7 @@ async function known(db: D1Database, at: Spot, ring: Ring, clock: { day: number;
     return {
       cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, type: p.type, rating: p.rating, reviews: p.reviews,
       thumbnail: p.thumbnail, lat: p.lat, lng: p.lng, closed,
-      // Worked out from the week's hours and the visitor's clock. Google's "open now" from the day we looked would be stale.
+      // Worked out from the week's hours and the time where the pin is. Google's "open now" from the day we looked would be stale.
       open: closed || !clock ? null : openAt(p.hours, clock.day, clock.minute),
       read: !!row.read, topDish: row.top_dish, metres: Math.round(m), walk: walkMinutes(m),
       overall: adjusted(p.rating, p.reviews, average, weight),
@@ -276,7 +276,8 @@ async function nearAnswer(c: C, at: Spot, ring: Ring, note?: string) {
     at,
     ring: ring.minutes,
     usual,
-    places: await known(c.env.DB, at, ring, localNow(zone), usual),
+    // One clock for the whole ring: the one at the pin. The visitor may be looking at another city.
+    places: await known(c.env.DB, at, ring, localNow(zoneAt(at.lat, at.lng) ?? zone), usual),
     // Whether Google has been asked about this spot lately. If not, the list is only what we happen to know.
     looked: !!row && Date.now() - Date.parse(row.created_at) < AREA_FRESH,
     canLook: !!c.env.SERPAPI_KEY,
@@ -384,9 +385,10 @@ app.get("/api/place/:cid", async (c) => {
   return c.json({ place, analysis, stale, running, canRead: kept || !!c.env.SERPAPI_KEY, ...(analysis ? await about(c, place) : {}) });
 });
 
-/** Today's hours as Google words them, and whether the place is open on the visitor's own clock. */
+/** Today's hours as Google words them, and whether the place is open right now, by the clock on its own wall. */
 function hoursNow(c: C, place: Place) {
-  const clock = localNow((c.req.raw as Request & { cf?: { timezone?: string } }).cf?.timezone);
+  // The visitor's time zone only stands in when we don't know where the place is.
+  const clock = localNow(zoneAt(place.lat, place.lng) ?? (c.req.raw as Request & { cf?: { timezone?: string } }).cf?.timezone);
   // Google's flag for a place that has shut for now beats its usual hours.
   if (!clock || !place.hours || /\b(temporarily|permanently) closed\b/i.test(place.open ?? "")) return null;
   const on = (day: number) => Object.entries(place.hours!).find(([k]) => k.toLowerCase() === dayName(day))?.[1];

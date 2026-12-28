@@ -1,6 +1,8 @@
 // Opening hours as Google words them ("11 AM–10 PM", "5–10 PM", "Open 24 hours", "Closed"),
 // and whether a place is open at a given moment.
 
+import tzlookup from "@photostructure/tz-lookup";
+
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const DAY = 1440; // minutes
 
@@ -53,6 +55,20 @@ export function openAt(hours: Record<string, string> | null | undefined, day: nu
 }
 
 export const dayName = (day: number) => DAYS[(day + 7) % 7];
+
+/**
+ * The time zone a spot on the map keeps, such as "America/Toronto". Hours are the restaurant's, so
+ * the clock has to be too: looking up tomorrow's dinner in Miami from Vancouver, your own clock
+ * is three hours out. Worked out from a small table that ships with the code. Nothing is asked.
+ */
+export function zoneAt(lat: number | null | undefined, lng: number | null | undefined): string | null {
+  if (typeof lat !== "number" || typeof lng !== "number") return null;
+  try {
+    return tzlookup(lat, lng) || null;
+  } catch {
+    return null; // not a real spot on the map
+  }
+}
 
 /** The day of the week and minute of the day right now in a time zone such as "America/Toronto". */
 export function localNow(zone: string | undefined, at = new Date()): { day: number; minute: number } | null {

@@ -18,7 +18,7 @@ export type Ask = (system: string, user: string, schema: object, maxTokens: numb
  */
 export class OutForToday extends Error {
   constructor() {
-    super("Today's free reading is used up. It starts again at midnight UTC. Places already read still open.");
+    super("Today's free reading is used up. It starts again around midnight UTC. Places already read still open.");
   }
 }
 export const outForToday = (e: unknown) => /daily free allocation|\b4006\b/i.test(e instanceof Error ? e.message : String(e));

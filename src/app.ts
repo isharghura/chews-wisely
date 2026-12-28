@@ -3,7 +3,7 @@ import { analyze, TAGS_VERSION, VERSION, type Fetched, type Progress } from "./a
 import { now, type Bindings } from "./env.ts";
 import { box, metres, ringFor, snap, spot, walkMinutes, type Ring, type Spot } from "./geo.ts";
 import { placesAround, searchPlaces, SourceError } from "./serp.ts";
-import { OutForToday, type Ask } from "./tag.ts";
+import { OutForToday, outForToday, type Ask } from "./tag.ts";
 import { clean, dishKey, fold, slug } from "./text.ts";
 import type { Analysis, Place } from "./types.ts";
 
@@ -20,6 +20,7 @@ const AREA_FRESH = 14 * DAY;
 const KNOWN_FOR = 90 * DAY; // a place nobody has come across in this long may have closed
 const KEEP_FOR_READS = 30; // requests the map leaves alone, so reading a restaurant still works late in the month
 const CALLS_PER_LOOKUP = 3;
+const RECHECK = 20 * 60; // seconds before asking the model again whether its daily allowance is back
 const DEFAULT_CAP = 240; // of SerpApi's free 250 a month
 const DEFAULT_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
 
@@ -298,6 +299,35 @@ function askWith(env: Bindings, model: string): Ask {
   };
 }
 
+// ---------- The model's daily allowance
+// When it runs out we note the time. For the next while visitors are told straight away, with
+// nothing spent. After that, one tiny question finds out whether it is back. The reset is meant
+// to be at midnight UTC but can lag, which is why this asks instead of trusting the clock.
+
+const markOut = (db: D1Database) =>
+  db
+    .prepare("INSERT INTO usage (bucket, who, n) VALUES ('ai:out', 'at', ?) ON CONFLICT (bucket, who) DO UPDATE SET n = excluded.n")
+    .bind(Math.floor(Date.now() / 1000))
+    .run()
+    .catch(() => {});
+
+async function modelIsOut(env: Bindings, model: string): Promise<boolean> {
+  const since = await used(env.DB, "ai:out", "at");
+  if (!since) return false;
+  if (Date.now() / 1000 - since < RECHECK) return true;
+  try {
+    await env.AI.run(model as Parameters<Ai["run"]>[0], { messages: [{ role: "user", content: "ok" }], max_tokens: 1 } as never);
+  } catch (e) {
+    if (outForToday(e)) {
+      await markOut(env.DB);
+      return true;
+    }
+    // Some other hiccup: let the read try, it has its own retries.
+  }
+  await env.DB.prepare("DELETE FROM usage WHERE bucket = 'ai:out'").run().catch(() => {});
+  return false;
+}
+
 // Reads a restaurant's reviews. Answers with one JSON object per line: progress, then the result.
 app.post("/api/place/:cid/read", async (c) => {
   const cid = c.req.param("cid");
@@ -311,9 +341,8 @@ app.post("/api/place/:cid/read", async (c) => {
   const saved = kept && !stale ? await keptReviews(env.DB, cid) : null;
   // The model's daily allowance is gone: don't spend requests on reviews nobody can read today.
   // A place whose tags we kept doesn't need the model, so it can still be counted.
-  if (saved?.tags?.v !== TAGS_VERSION && (await used(env.DB, `ai:${today()}`, "out"))) {
-    return fail(c, 429, "out", new OutForToday().message);
-  }
+  const model = env.AI_MODEL || DEFAULT_MODEL;
+  if (saved?.tags?.v !== TAGS_VERSION && (await modelIsOut(env, model))) return fail(c, 429, "out", new OutForToday().message);
   const who = await visitor(c);
   if (!saved) {
     if (!env.SERPAPI_KEY) return fail(c, 503, "off", "Search isn't switched on yet.");
@@ -339,7 +368,6 @@ app.post("/api/place/:cid/read", async (c) => {
   // Not awaited: if the visitor leaves, the read still finishes and is saved for the next one.
   const send = (o: object) => void writer.write(enc.encode(JSON.stringify(o) + "\n")).catch(() => {});
 
-  const model = env.AI_MODEL || DEFAULT_MODEL;
   let spent = 0;
   const job = (async () => {
     try {
@@ -363,8 +391,8 @@ app.post("/api/place/:cid/read", async (c) => {
     } catch (e) {
       console.error("read", cid, e);
       if (e instanceof OutForToday) {
-        // Remember it for the rest of the day, so the next visitor is told before anything is spent.
-        await env.DB.prepare("INSERT OR IGNORE INTO usage (bucket, who, n) VALUES (?, 'out', 1)").bind(`ai:${today()}`).run().catch(() => {});
+        // Remember it, so the next visitor is told before anything is spent.
+        await markOut(env.DB);
         send({ error: "out", message: e.message });
         return;
       }

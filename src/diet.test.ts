@@ -98,6 +98,24 @@ test("meat the name doesn't mention", () => {
   assert.equal(fromName("Eggs florentine benedict").pork, undefined);
 });
 
+test("a name that doesn't say what's in the dish can't be ruled in", () => {
+  const guess = { vegetarian: "y", vegan: "y", pescatarian: "y", halal: "y", gluten: "y", dairy: "n", pork: "y" } as const;
+  for (const name of ["Salad", "Thali plate", "Maha thali", "Mixed plate", "Big breakfast", "Soup of the day", "Dumplings"]) {
+    const got = settle(name, guess);
+    assert.equal(got.vegetarian, undefined, name);
+    assert.equal(got.pork, undefined, name);
+    assert.equal(got.dairy, "n", `${name}: a no still stands`);
+  }
+  // The name still counts for what it does say.
+  assert.equal(settle("Veg thali", { gluten: "n" }).vegetarian, "y");
+  assert.equal(settle("Pizza", guess).gluten, "n");
+  // These say what they are.
+  assert.equal(settle("Seaweed salad", guess).vegetarian, "y");
+  assert.equal(settle("Fries", guess).vegan, "n", "the model said dairy, so not vegan");
+  assert.equal(settle("Fries", guess).vegetarian, "y");
+  assert.equal(settle("Lentil soup", guess).vegetarian, "y");
+});
+
 test("allergies get a higher bar than the model's word", () => {
   // Nuts hide in too much. The model can say a dish has them, never that it doesn't.
   assert.equal(settle("Butter chicken", { nuts: "y" }).nuts, undefined);

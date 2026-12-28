@@ -34,29 +34,13 @@ function nearby(lat, lng, zoom) {
   });
 }
 
-// A place's own page: the labels, hours and busy times the real one carries.
-function details() {
-  const day = (peak) => Array.from({ length: 12 }, (_, i) => ({ time: `${(i + 11) % 12 || 12}\u202f${i + 11 < 12 ? "AM" : "PM"}`, busyness_score: Math.round(peak * Math.exp(-((i - 8) ** 2) / 9)) }));
-  const days = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-  return {
-    title: fx.place.name, data_id: fx.place.dataId, price: "$$",
-    hours: days.map((d) => ({ [d]: d === "monday" ? "Closed" : "11\u202fAM–11\u202fPM" })),
-    extensions: [{ pets: ["Dogs allowed outside"] }, { offerings: ["Vegetarian options", "Vegan options", "Late-night food"] }, { atmosphere: ["Casual", "Cozy"] }],
-    service_options: { outdoor_seating: true, dine_in: true, delivery: false },
-    popular_times: { graph_results: Object.fromEntries(days.map((d, i) => [d, d === "monday" ? [] : day(55 + i * 7)])) },
-  };
-}
-
 createServer((req, res) => {
   const q = new URL(req.url, "http://x").searchParams;
   let body = { error: "Unknown engine." };
   if (q.get("engine") === "google_maps") {
-    if (q.get("data_cid")) body = { place_results: details() };
-    else {
     const around = /^@(-?[\d.]+),(-?[\d.]+),(\d+)z$/.exec(q.get("ll") ?? "");
     if (q.get("q") === "restaurants" && around) body = { local_results: nearby(Number(around[1]), Number(around[2]), Number(around[3])) };
     else body = /nothing/i.test(q.get("q") ?? "") ? { error: "Google hasn't returned any results for this query." } : { local_results: [place] };
-    }
   } else if (q.get("engine") === "google_maps_reviews") {
     // Two pages for "most relevant", one for "newest", like the real thing.
     const newest = q.get("sort_by") === "newestFirst";

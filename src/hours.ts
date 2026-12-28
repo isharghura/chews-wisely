@@ -16,7 +16,8 @@ function clock(text: string, borrowed: string | null): number | null {
 
 /** The stretches a place is open on one day, in minutes. A stretch past 1440 runs into the next morning. */
 export function stretches(text: string): [number, number][] | null {
-  const s = text.replace(/\u202f|\u00a0/g, " ").toLowerCase().trim();
+  // Around holidays Google adds a note: "5 PM–1 AM (New Year's Eve hours)".
+  const s = text.replace(/\u202f|\u00a0/g, " ").replace(/\([^)]*\)/g, "").toLowerCase().trim();
   if (!s) return null;
   if (s.includes("closed")) return [];
   if (s.includes("24 hours")) return [[0, DAY]];
@@ -49,22 +50,6 @@ export function openAt(hours: Record<string, string> | null | undefined, day: nu
   if (today.some(([a, b]) => minute >= a && minute < b)) return true;
   // Still open from last night?
   return (on(day - 1) ?? []).some(([a, b]) => minute + DAY >= a && minute + DAY < b);
-}
-
-/** How busy it usually is at that hour, 0 to 100, or null if we don't know. */
-export function busyAt(busy: Record<string, [number, number][]> | null | undefined, day: number, minute: number): number | null {
-  const row = busy?.[DAYS[(day + 7) % 7]];
-  const hit = row?.find(([hour]) => hour === Math.floor(minute / 60));
-  return hit ? hit[1] : null;
-}
-
-/** The busiest hour of the week: which day, what hour. */
-export function peak(busy: Record<string, [number, number][]> | null | undefined): { day: string; hour: number } | null {
-  let best: { day: string; hour: number; score: number } | null = null;
-  for (const [day, row] of Object.entries(busy ?? {})) {
-    for (const [hour, score] of row) if (!best || score > best.score) best = { day, hour, score };
-  }
-  return best && best.score > 0 ? { day: best.day, hour: best.hour } : null;
 }
 
 export const dayName = (day: number) => DAYS[(day + 7) % 7];

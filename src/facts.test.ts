@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { adjusted, factsOf, inUsuals, spendOf, usualOf, valueOf, type Spend } from "./facts.ts";
-import { busyAt, localNow, openAt, peak, stretches } from "./hours.ts";
+import { localNow, openAt, stretches } from "./hours.ts";
 import type { Review } from "./types.ts";
 
 const review = (details: Record<string, string | number>): Review => ({ id: Math.random().toString(36), rating: 5, text: "x", date: null, author: "A", link: null, images: [], likes: 0, details });
@@ -35,7 +35,7 @@ test("reviewers' answers are boiled down, and thin ones are left out", () => {
   assert.equal(f.meal, null);
   assert.equal(f.patio, 1);
   // Nothing to go on gives nothing, not zeros.
-  assert.deepEqual(factsOf([review({})]), { food: null, service: null, atmosphere: null, spend: null, noise: null, wait: null, parking: null, meal: null, patio: 0 });
+  assert.deepEqual(factsOf([review({})]), { booking: null, dogs: { yes: 0, no: 0 }, food: null, service: null, atmosphere: null, spend: null, noise: null, wait: null, parking: null, meal: null, patio: 0 });
 });
 
 test("the usual needs three places, and prices are measured against it", () => {
@@ -88,11 +88,25 @@ test("the time where the visitor is", () => {
   assert.equal(localNow(undefined, at), null);
 });
 
-test("how busy a place is at an hour, and when it peaks", () => {
-  const busy: Record<string, [number, number][]> = { friday: [[18, 62], [19, 100]], saturday: [[12, 40]] };
-  assert.equal(busyAt(busy, 5, 19 * 60 + 20), 100);
-  assert.equal(busyAt(busy, 5, 9 * 60), null);
-  assert.equal(busyAt(undefined, 5, 600), null);
-  assert.deepEqual(peak(busy), { day: "friday", hour: 19 });
-  assert.equal(peak({}), null);
+test("holiday notes on opening hours don't hide the hours", () => {
+  assert.deepEqual(stretches("5\u202fPM–1\u202fAM (New Year's Eve hours)"), [[1020, 1500]]);
+  assert.deepEqual(stretches("Closed (New Year's Day hours)"), []);
+  assert.deepEqual(stretches("Open 24 hours (New Year's Eve might affect these hours)"), [[0, 1440]]);
+  const hours = { thursday: "5 PM–1 AM (New Year's Eve hours)", friday: "Closed (New Year's Day hours)" };
+  assert.equal(openAt(hours, 4, 23 * 60), true);
+  assert.equal(openAt(hours, 5, 30), true); // half past midnight, still Thursday's night
+  assert.equal(openAt(hours, 5, 12 * 60), false);
+});
+
+test("booking and dogs come from what reviewers wrote", () => {
+  const r = (text: string, details: Record<string, string> = {}) => ({ id: text, rating: 5, text, date: "2026-12-01", author: "A", link: "", images: [], likes: 0, details });
+  const f = factsOf([
+    r("We brought our dog and the staff put out a water bowl.", { reservation: "Reservations recommended" }),
+    r("Very dog-friendly patio.", { reservation: "Reservations recommended" }),
+    r("Dogs are not allowed inside, fair enough.", { reservation: "Walk-ins only" }),
+    r("The hot dog was great.", { reservation: "Not sure" }),
+  ] as never);
+  assert.deepEqual(f.booking, { answer: "Reservations recommended", n: 2, of: 3 });
+  assert.deepEqual(f.dogs, { yes: 2, no: 1 });
+  assert.equal(factsOf([r("Lovely.", { reservation: "Walk-ins only" })] as never).booking, null);
 });

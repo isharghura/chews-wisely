@@ -246,9 +246,7 @@ async function known(db: D1Database, at: Spot, ring: Ring, clock: { day: number;
   const average = rated.length ? rated.reduce((a, b) => a + b, 0) / rated.length : 4.2;
   const counts = inside.map((x) => x.p.reviews ?? 0).sort((a, b) => a - b);
   const typical = counts[Math.floor((counts.length - 1) / 2)] ?? 0;
-  // "Few reviews" depends on the neighbourhood: under half of what's typical here, and never under 150.
-  const few = Math.max(150, typical / 2);
-  // So does how much a rating has to prove itself. Downtown a place needs hundreds of reviews to be trusted, in a village a few dozen.
+  // How much a rating has to prove itself depends on the neighbourhood. Downtown a place needs hundreds of reviews to be trusted, in a village a few dozen.
   const weight = Math.min(300, Math.max(30, typical / 4));
 
   return inside.map(({ p, m, row }) => {
@@ -261,8 +259,6 @@ async function known(db: D1Database, at: Spot, ring: Ring, clock: { day: number;
       open: closed || !clock ? null : openAt(p.hours, clock.day, clock.minute),
       read: !!row.read, topDish: row.top_dish, metres: Math.round(m), walk: walkMinutes(m),
       overall: adjusted(p.rating, p.reviews, average, weight),
-      gem: p.rating !== null && p.rating >= 4.5 && (p.reviews ?? 0) >= 15 && (p.reviews ?? 0) <= few,
-      food: s?.facts.food?.avg ?? null,
       spend: s?.facts.spend?.label ?? null,
       usuals: inUsuals(s?.facts.spend, usual),
       value: valueOf(s?.facts.food?.avg ?? p.rating, s?.facts.spend, usual, s?.facts.worth),
@@ -564,16 +560,47 @@ app.post("/api/place/:cid/read", async (c) => {
   });
 });
 
-// What others have had read lately. These open instantly and cost nothing.
+// What others have had read lately, near the visitor. These open instantly and cost nothing.
+// A spot the visitor's own phone sent is trusted to 50 km. Cloudflare's guess from the connection
+// can be a city or two out, so it gets a wider net. With neither, there's nothing near to show.
 app.get("/api/recent", async (c) => {
-  const { results } = await c.env.DB.prepare(
-    "SELECT a.cid, a.top_dish, p.json FROM analyses a JOIN places p ON p.cid = a.cid WHERE a.top_dish IS NOT NULL ORDER BY a.created_at DESC LIMIT 8",
-  ).all<{ cid: string; top_dish: string; json: string }>();
-  const places = results.map((r) => {
-    const p = JSON.parse(r.json) as Place;
-    return { cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, thumbnail: p.thumbnail, topDish: r.top_dish };
-  });
-  return c.json({ places, searchOn: !!c.env.SERPAPI_KEY }, 200, { "Cache-Control": "public, max-age=60" });
+  const said = spot(num(c.req.query("lat")), num(c.req.query("lng")));
+  const at = said ?? whereabouts(c);
+  const dishesOf = (summary: string | null) => (parseSummary(summary)?.dishes ?? []).map((d) => ({ name: d.name, fits: d.fits }));
+
+  // The places this phone already lists, so their pick and diet notes can be brought up to date.
+  const cids = [...new Set((c.req.query("cids") ?? "").split(",").filter(validCid))].slice(0, 50);
+  const known: Record<string, object> = {};
+  if (cids.length) {
+    const { results } = await c.env.DB.prepare(
+      `SELECT a.cid, a.top_dish, a.summary, p.json FROM analyses a JOIN places p ON p.cid = a.cid WHERE a.cid IN (${cids.map(() => "?").join(",")})`,
+    )
+      .bind(...cids)
+      .all<{ cid: string; top_dish: string | null; summary: string | null; json: string }>();
+    for (const r of results) known[r.cid] = { topDish: r.top_dish, type: (JSON.parse(r.json) as Place).type, dishes: dishesOf(r.summary) };
+  }
+
+  let places: object[] = [];
+  if (at) {
+    const reach = said ? 50_000 : 150_000;
+    const b = box(at, reach);
+    const { results } = await c.env.DB.prepare(
+      "SELECT a.top_dish, a.summary, p.json FROM analyses a JOIN places p ON p.cid = a.cid WHERE a.top_dish IS NOT NULL AND p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ? ORDER BY a.created_at DESC LIMIT 24",
+    )
+      .bind(b.south, b.north, b.west, b.east)
+      .all<{ top_dish: string; summary: string | null; json: string }>();
+    places = results
+      .map((r) => ({ p: JSON.parse(r.json) as Place, r }))
+      .filter(({ p }) => p.lat !== null && p.lng !== null && metres(at, { lat: p.lat, lng: p.lng }) <= reach)
+      .slice(0, 8)
+      .map(({ p, r }) => ({
+        cid: p.cid, slug: `${slug(p.name)}-${p.cid}`, name: p.name, address: p.address, type: p.type, thumbnail: p.thumbnail, topDish: r.top_dish,
+        // With their diet notes, so the page can name the dish that fits whoever is looking.
+        dishes: dishesOf(r.summary),
+      }));
+  }
+  // Private: the answer depends on where the visitor is.
+  return c.json({ places, known, searchOn: !!c.env.SERPAPI_KEY }, 200, { "Cache-Control": "private, max-age=60" });
 });
 
 // ---------- Share links: the same page, with a preview card that names the dish

@@ -834,8 +834,8 @@ function outForToday(place) {
   const back = new Date();
   back.setUTCHours(24, 0, 0, 0);
   const at = back.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  // Just after the reset time it can take a little while to come back.
-  const when = new Date().getUTCHours() === 0 ? "It should be back within the hour." : `It resets around ${at}.`;
+  // The reset is meant to be at midnight UTC. I've watched it turn up close to four hours late.
+  const when = new Date().getUTCHours() < 5 ? `It was due back at ${at} and can run a few hours late.` : `It resets around ${at}.`;
   message(place, "That's all for today.", `The free AI that reads the reviews has hit its daily limit. ${when} Places that are already read still open.`);
 }
 

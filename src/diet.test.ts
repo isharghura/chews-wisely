@@ -46,7 +46,7 @@ test("the menu's own word is taken, and plants shaped like meat are left open", 
 test("the model fills in what the name doesn't say, and never overrules a no", () => {
   // The model knows gyoza usually has pork.
   assert.deepEqual(settle("Gyoza dumplings", { vegetarian: "n", pork: "n", halal: "y", dairy: "y", nuts: "y" }), {
-    vegetarian: "n", vegan: "n", pork: "n", halal: "n", dairy: "y", nuts: "y", gluten: "n",
+    vegetarian: "n", vegan: "n", pork: "n", halal: "n", dairy: "y", gluten: "n",
   });
   // A wrong yes from the model loses to the name.
   assert.equal(settle("Chicken wings", { vegetarian: "y", vegan: "y" }).vegetarian, "n");
@@ -59,23 +59,48 @@ test("the model fills in what the name doesn't say, and never overrules a no", (
   assert.equal(settle("Lentil soup", { halal: "y", vegetarian: "y" }).halal, "y");
 });
 
-test("the model's answers are read by dish number", () => {
+const NOTHING = { meat: "no", fish: "no", pork: "no", alcohol: "no", dairy: "no", egg: "no", gluten: "no", nuts: "no" };
+
+test("the model says what's in a dish, and the diets follow", () => {
   const got = parseDiets({ dishes: [
-    { id: 1, vegetarian: "no", vegan: "no", pescatarian: "no", halal: "unsure", gluten_free: "no", dairy_free: "yes", nut_free: "yes", pork_free: "no" },
-    { id: 2, vegetarian: "yes", vegan: "maybe" },
-    { id: 9, vegetarian: "yes" },
-  ] }, 2);
-  assert.deepEqual(got.get(0), { vegetarian: "n", vegan: "n", pescatarian: "n", gluten: "n", dairy: "y", nuts: "y", pork: "n" });
-  assert.deepEqual(got.get(1), { vegetarian: "y" });
-  assert.equal(got.size, 2);
+    // Tonkotsu ramen
+    { ...NOTHING, id: 1, meat: "yes", pork: "yes", egg: "yes", gluten: "yes" },
+    // A chocolate milkshake has dairy in it, which doesn't stop it being vegetarian.
+    { ...NOTHING, id: 2, dairy: "yes" },
+    // Lamb: no pork, no alcohol, and still nobody can say it's halal.
+    { ...NOTHING, id: 3, meat: "yes" },
+    // Half an answer settles only what it covers. An answer outside the three words counts as unsure.
+    { id: 4, meat: "no", fish: "maybe", dairy: "unsure", gluten: "no" },
+    { id: 9, meat: "no" },
+  ] }, 4);
+  assert.deepEqual(got.get(0), { vegetarian: "n", vegan: "n", pescatarian: "n", pork: "n", halal: "n", gluten: "n", dairy: "y", nuts: "y" });
+  assert.deepEqual(got.get(1), { vegetarian: "y", vegan: "n", pescatarian: "y", pork: "y", halal: "y", gluten: "y", dairy: "n", nuts: "y" });
+  assert.equal(got.get(2)?.halal, undefined);
+  assert.equal(got.get(2)?.pork, "y");
+  assert.deepEqual(got.get(3), { pescatarian: "y", pork: "y", gluten: "y" });
+  assert.equal(got.size, 4, "a dish number that isn't on the list is dropped");
   assert.match(dietPrompt(place, ["Miso black", "Zangi"]), /1\. Miso black\n2\. Zangi$/);
+});
+
+test("allergies get a higher bar than the model's word", () => {
+  // Nuts hide in too much. The model can say a dish has them, never that it doesn't.
+  assert.equal(settle("Butter chicken", { nuts: "y" }).nuts, undefined);
+  assert.equal(settle("Payasam", { nuts: "n" }).nuts, "n");
+  assert.equal(settle("Nut-free brownie", {}).nuts, "y", "the menu's own word still counts");
+  // A set meal comes with bread and sides its name doesn't mention.
+  const thali = settle("Chicken thali", { gluten: "y", dairy: "y", pork: "y" });
+  assert.equal(thali.gluten, undefined);
+  assert.equal(thali.dairy, undefined);
+  assert.equal(thali.pork, "y");
+  assert.equal(settle("Chicken shawarma plate", { gluten: "n", dairy: "y" }).gluten, "n", "a no still stands");
+  assert.equal(settle("Grilled salmon", { gluten: "y" }).gluten, "y");
 });
 
 test("every dish gets its notes, with or without the model", async () => {
   const dishes = [dish("Miso black"), dish("Chicken karaage")];
   const ask = async () => ({ dishes: [
-    { id: 1, vegetarian: "no", vegan: "no", pescatarian: "no", halal: "no", gluten_free: "no", dairy_free: "yes", nut_free: "yes", pork_free: "no" },
-    { id: 2, vegetarian: "no", vegan: "no", pescatarian: "no", halal: "unsure", gluten_free: "no", dairy_free: "yes", nut_free: "yes", pork_free: "yes" },
+    { ...NOTHING, id: 1, meat: "yes", pork: "yes", gluten: "yes" },
+    { ...NOTHING, id: 2, meat: "yes", gluten: "yes" },
   ] });
   assert.equal(await noteDiets(ask, place, dishes, []), true);
   assert.equal(dishes[0].fits?.pork, "n");

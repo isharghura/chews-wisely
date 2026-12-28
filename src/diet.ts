@@ -82,20 +82,21 @@ export function fromName(name: string): Fits {
 
 // ---------- Asking the model how each dish is normally made
 
-const FIELDS: Record<string, Diet> = {
-  vegetarian: "vegetarian", vegan: "vegan", pescatarian: "pescatarian", halal: "halal",
-  gluten_free: "gluten", dairy_free: "dairy", nut_free: "nuts", pork_free: "pork",
-};
+// The question is about what's in the dish, not which diets it fits. Asked "is it vegetarian?" the
+// model called a chocolate milkshake a no. Asked "is there meat in it?" it gets that right, and the
+// diets follow from the answers in code, so they can't contradict each other.
+const FIELDS = ["meat", "fish", "pork", "alcohol", "dairy", "egg", "gluten", "nuts"] as const;
+type Field = (typeof FIELDS)[number];
 const ANSWER = { type: "string", enum: ["yes", "no", "unsure"] };
-const DIET_SCHEMA = {
+export const DIET_SCHEMA = {
   type: "object",
   properties: {
     dishes: {
       type: "array",
       items: {
         type: "object",
-        properties: { id: { type: "integer" }, ...Object.fromEntries(Object.keys(FIELDS).map((k) => [k, ANSWER])) },
-        required: ["id", ...Object.keys(FIELDS)],
+        properties: { id: { type: "integer" }, ...Object.fromEntries(FIELDS.map((k) => [k, ANSWER])) },
+        required: ["id", ...FIELDS],
       },
     },
   },
@@ -105,23 +106,46 @@ const DIET_SCHEMA = {
 export function dietPrompt(place: Place, names: string[]): string {
   return `Restaurant: ${place.name}${place.type ? ` (${place.type})` : ""}
 
-For each dish below, as a restaurant of this kind normally makes it, answer for every diet:
-"yes" when the dish normally fits the diet,
-"no" when it normally contains something the diet rules out,
+For each dish below, as a restaurant of this kind normally makes it, say whether it contains each of these:
+"yes" when it normally does,
+"no" when no common version of the dish does,
 "unsure" when it depends on the kitchen, or you don't know the dish.
 
-Be strict with "yes". Broth, sauce, gravy, dressing, marinade, dough, batter and frying fat all count: fish sauce, oyster sauce, meat stock, lard, butter, egg wash, wheat in soy sauce. If a common version of the dish has the ingredient, don't answer "yes".
+meat: any meat or poultry, including pork, and meat stock, gravy or fat. Not fish.
+fish: fish or seafood, including fish sauce, oyster sauce, anchovy and dashi.
+pork: pork, bacon, ham, lard or pork broth.
+alcohol: wine, beer, sake, mirin or spirits, in the dish or its sauce.
+dairy: milk, butter, cream, cheese, yogurt or ghee.
+egg: egg, including egg noodles, mayonnaise and egg wash.
+gluten: wheat, barley or rye, including noodles, bread, breading, batter, flour-thickened sauce and soy sauce.
+nuts: peanuts or tree nuts, whole or ground into a sauce, paste or sweet.
 
-vegetarian: no meat, poultry, fish or seafood.
-vegan: vegetarian, and no dairy, eggs or honey.
-pescatarian: no meat or poultry. Fish and seafood are fine.
-halal: no pork and no alcohol. For any other meat or poultry answer "unsure", because it depends on where the kitchen buys it.
-gluten_free: no wheat, barley or rye, including noodles, batter and soy sauce.
-dairy_free: no milk, butter, cream, cheese, yogurt or ghee.
-nut_free: no peanuts or tree nuts.
-pork_free: no pork, bacon, ham or lard.
+Everything on the plate counts: broth, sauce, gravy, dressing, marinade, dough, batter and frying fat. People with allergies read this, so "no" has to be earned. A set meal, platter or combination plate comes with bread, yogurt and sweets its name doesn't mention. Curries, stews, sauces, desserts and baked things often hide cream, butter, flour or ground nuts. A name too loose to pin down, like "shrimp" or "salad", is "unsure" for whatever the name doesn't settle.
 
 ${names.map((name, i) => `${i + 1}. ${name}`).join("\n")}`;
+}
+
+/** From what's in a dish to which diets it fits. One "yes" rules a diet out. It takes a "no" to every ingredient that matters to rule it in. */
+function fitsOf(has: Record<Field, boolean | undefined>): Fits {
+  const out: Fits = {};
+  // Pork is meat, and a dish with no meat has no pork, whatever the other answer says.
+  if (has.pork === true) has.meat = true;
+  else if (has.meat === false) has.pork = false;
+  const judge = (diet: Diet, ...fields: Field[]) => {
+    if (fields.some((f) => has[f] === true)) out[diet] = "n";
+    else if (fields.every((f) => has[f] === false)) out[diet] = "y";
+  };
+  judge("vegetarian", "meat", "fish");
+  judge("vegan", "meat", "fish", "dairy", "egg");
+  judge("pescatarian", "meat");
+  judge("pork", "pork");
+  judge("gluten", "gluten");
+  judge("dairy", "dairy");
+  judge("nuts", "nuts");
+  judge("halal", "pork", "alcohol", "meat");
+  // Meat without pork or alcohol isn't a no for halal. It depends on the supplier, which nobody can read off a menu.
+  if (out.halal === "n" && has.pork !== true && has.alcohol !== true) delete out.halal;
+  return out;
 }
 
 /** The model's answers by dish number. Anything it didn't answer in the three allowed words is dropped. */
@@ -131,20 +155,24 @@ export function parseDiets(raw: unknown, count: number): Map<number, Fits> {
   for (const row of Array.isArray(rows) ? rows : []) {
     const i = Number(row?.id) - 1;
     if (!Number.isInteger(i) || i < 0 || i >= count) continue;
-    const fits: Fits = {};
-    for (const [field, diet] of Object.entries(FIELDS)) {
-      if (row[field] === "yes") fits[diet] = "y";
-      else if (row[field] === "no") fits[diet] = "n";
-    }
-    out.set(i, fits);
+    const has = {} as Record<Field, boolean | undefined>;
+    for (const f of FIELDS) has[f] = row[f] === "yes" ? true : row[f] === "no" ? false : undefined;
+    out.set(i, fitsOf(has));
   }
   return out;
 }
+
+const SET_MEAL = /\b(thali|platter|combo|combination|plate|set|bento|sampler|feast|meal|tasting|buffet|special|brunch|breakfast|box|trio|for (two|2))\b/;
 
 /** The name wins wherever it has something to say. The model fills in the rest. */
 export function settle(name: string, model: Fits | undefined): Fits {
   const named = fromName(name);
   const out: Fits = { ...model, ...named };
+  // Nuts get ground into too many sauces and sweets for "usually" to be worth much to someone
+  // with an allergy. The model may rule a dish out for nuts, never in.
+  if (out.nuts === "y" && named.nuts !== "y") delete out.nuts;
+  // A set meal is several dishes on one tray. Its name says nothing about the bread and sides.
+  if (SET_MEAL.test(fold(name))) for (const d of ["gluten", "dairy"] as const) if (out[d] === "y" && named[d] !== "y") delete out[d];
   // A diet can't pass while a stricter one it contains fails, or the other way round.
   if (out.vegetarian === "n" && named.vegan !== "y") out.vegan = "n";
   if (out.pescatarian === "n" && named.vegetarian !== "y") out.vegetarian = out.vegan = "n";
@@ -182,7 +210,7 @@ export async function noteDiets(ask: Ask, place: Place, dishes: Dish[], reviews:
     try {
       const raw = await ask(
         "You know how restaurant dishes are usually made, and you are careful about what people can't eat. You answer with compact JSON only: no line breaks, no indentation.",
-        dietPrompt(place, fresh.map((d) => d.name)), DIET_SCHEMA, 1800,
+        dietPrompt(place, fresh.map((d) => d.name)), DIET_SCHEMA, 6000,
       );
       answers = parseDiets(raw, fresh.length);
       asked = answers.size >= Math.ceil(fresh.length / 2);

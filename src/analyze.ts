@@ -16,7 +16,7 @@ export type Progress =
 export const REVIEWS_WANTED = 100;
 
 /** Goes up whenever the counting changes enough that places already read should be counted again. */
-export const VERSION = 5;
+export const VERSION = 6;
 
 /** Goes up when the prompt that tags reviews changes, so tags from the old prompt aren't reused. */
 export const TAGS_VERSION = 1;
@@ -40,6 +40,8 @@ export async function analyze(
   place: Place,
   deps: {
     source: Source; ask: Ask; spend?: Spend; model: string; now?: number;
+    /** A second model for the diet question, if there is a better one for it. */
+    askDiets?: Ask;
     /** Reviews from an earlier read. With these, the review source isn't asked again. */
     saved?: Fetched | null;
     /** Called with reviews to keep: `fresh` when just fetched, not when only the tags were added. */
@@ -77,6 +79,7 @@ export async function rankReviews(
   topics: Topic[],
   deps: {
     ask: Ask; model: string; now?: number;
+    askDiets?: Ask;
     /** Tags from an earlier read of these same reviews. With them the model isn't asked to read again. */
     tags?: Tags | null;
     onTags?: (tags: Tags) => Promise<void> | void;
@@ -125,7 +128,7 @@ export async function rankReviews(
     const kept = deps.fits?.[dishKey(d.name)];
     if (kept) d.fits = { ...kept };
   }
-  const noted = await noteDiets(deps.ask, place, [...dishes, ...skip], reviews);
+  const noted = await noteDiets(deps.askDiets ?? deps.ask, place, [...dishes, ...skip], reviews);
 
   const taken = new Set(dishes.flatMap((d) => d.photos.map((p) => p.url)));
   const dates = reviews.map((r) => r.date).filter((d): d is string => !!d).sort();

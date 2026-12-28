@@ -28,6 +28,11 @@ const USUAL_REACH = [2000, 5000];
 const RECHECK = 20 * 60; // seconds before asking the model again whether its daily allowance is back
 const DEFAULT_CAP = 240; // of SerpApi's free 250 a month
 const DEFAULT_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
+// The diet question goes to a model that thinks before it answers. The one above is quick at reading
+// reviews but called falafel meat and poutine vegetarian. This costs about 80 neurons a restaurant.
+const DIET_MODEL = "@cf/openai/gpt-oss-20b";
+/** Diet notes from before this count were too easy on allergies, so they are asked again instead of carried over. */
+const FITS_SINCE = 6;
 
 // ---------- Limits
 
@@ -413,9 +418,12 @@ function askWith(env: Bindings, model: string): Ask {
       max_tokens: maxTokens,
       // Low for steady answers. A retry gets more room to land somewhere else.
       temperature: attempt ? 0.5 : 0.1,
-      repetition_penalty: 1.1,
+      // The gpt-oss models think first. A little is plenty here, and it's what the tokens go on.
+      ...(/gpt-oss/.test(model) ? { reasoning: { effort: "low" } } : { repetition_penalty: 1.1 }),
     } as never);
-    return (out as { response?: unknown })?.response ?? out;
+    // Some models answer in "response", others the way OpenAI's do.
+    const o = out as { response?: unknown; choices?: { message?: { content?: unknown } }[] };
+    return o?.response ?? o?.choices?.[0]?.message?.content ?? out;
   };
 }
 
@@ -506,8 +514,8 @@ app.post("/api/place/:cid/read", async (c) => {
       if (saved) for (const d of previous?.dishes ?? []) if (d.why) whys[dishKey(d.name)] = d.why;
       // Diet notes carry over the same way, but only ones the model had a say in.
       const fits: Record<string, Dish["fits"]> = {};
-      if (saved && previous?.diets === "model") for (const d of [...previous.dishes, ...previous.skip]) if (d.fits) fits[dishKey(d.name)] = d.fits;
-      const result = await analyze(place, { source: source(env), ask: askWith(env, model), spend: () => spent++, model, saved, keep, whys, fits }, (p: Progress) => send(p));
+      if (saved && previous?.diets === "model" && previous.version >= FITS_SINCE) for (const d of [...previous.dishes, ...previous.skip]) if (d.fits) fits[dishKey(d.name)] = d.fits;
+      const result = await analyze(place, { source: source(env), ask: askWith(env, model), askDiets: askWith(env, env.DIET_MODEL || DIET_MODEL), spend: () => spent++, model, saved, keep, whys, fits }, (p: Progress) => send(p));
       const summary = summarize(result, held?.reviews ?? []);
       await env.DB.batch([
         env.DB.prepare("INSERT OR REPLACE INTO analyses (cid, json, top_dish, created_at, summary) VALUES (?, ?, ?, ?, ?)").bind(

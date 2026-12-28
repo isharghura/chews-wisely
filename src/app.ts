@@ -258,7 +258,7 @@ async function known(db: D1Database, at: Spot, ring: Ring, clock: { day: number;
       food: s?.facts.food?.avg ?? null,
       spend: s?.facts.spend?.label ?? null,
       usuals: inUsuals(s?.facts.spend, usual),
-      value: valueOf(s?.facts.food?.avg ?? p.rating, s?.facts.spend, usual),
+      value: valueOf(s?.facts.food?.avg ?? p.rating, s?.facts.spend, usual, s?.facts.worth),
       dishes: s ? s.dishes.map((d) => ({ ...d, read: s.read })) : [],
     };
   });

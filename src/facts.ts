@@ -25,6 +25,8 @@ export type Facts = {
   booking?: Middle | null;
   /** How many reviews say dogs are welcome, and how many say they aren't. Most places get neither. */
   dogs?: { yes: number; no: number };
+  /** How many reviews call it good value or the portions big, and how many call it pricey or the portions small. */
+  worth?: { yes: number; no: number };
 };
 
 const ENOUGH_SCORES = 5;
@@ -88,6 +90,21 @@ const parkingRank = (a: string) => {
 const DOGS_YES = /\b(dog|pet)[- ]friendly\b|\b(dogs?|pets?) (are |were |is |was )?(allowed|welcomed?)\b|\b(brought|bring|took|take|with) (my|our|your|his|her|their) (dogs?|pup|puppy|pooch)\b|\bwater bowl/i;
 const DOGS_NO = /\bno (dogs|pets)\b|\b(dogs?|pets?) (are |were |is |was )?not (allowed|welcome)\b|\bnot (dog|pet)[- ]friendly\b/i;
 
+// "Not worth it" has to land on the other side, so the good-value wording refuses a "not" in front.
+const WORTH_YES = new RegExp(
+  [
+    "\\b(huge|generous|big|large|massive|hearty|good|great|decent) (portions?|servings?|helpings?)\\b",
+    "\\bportions? (are|were|is|was) (huge|generous|big|large|massive|great|good|hearty)\\b",
+    "(?<!not (a |an |that |very |really )?)\\b(great|good|excellent|amazing|unbeatable|fantastic) (value|deal)\\b",
+    "(?<!(not|n't|isn't|wasn't|hardly|barely) (really |quite |even )?)\\bworth (it|every|the (price|money))\\b",
+    "\\b(reasonably priced|reasonable prices?|affordable|inexpensive|well[- ]priced|fairly priced|fair prices?)\\b",
+    "\\bbang for (your|the) buck\\b",
+    "(?<!not (a |very |really |good |great )?)\\bvalue for (the )?money\\b",
+  ].join("|"),
+  "i",
+);
+const WORTH_NO = /\bover[- ]?priced\b|\bpric(e)?y\b|\b(too|very|so|really|quite|bit|little) expensive\b|\bexpensive for\b|\b(not|n't|isn't|wasn't|hardly) (really |quite |even )?worth\b|\b(small|tiny|skimpy|stingy) (portions?|servings?)\b|\bportions? (are|were|is|was) (small|tiny|getting smaller)\b|\brip[- ]?off\b|\bwaste of money\b/i;
+
 export function factsOf(reviews: Review[]): Facts {
   // Spend: the middle answer, among those in the currency most reviewers used.
   const spends = reviews.flatMap((r) => {
@@ -128,9 +145,17 @@ export function factsOf(reviews: Review[]): Facts {
     else if (DOGS_YES.test(r.text)) dogs.yes++;
   }
 
+  // A review can land on both sides: "a little pricey, but the portions are huge".
+  const worth = { yes: 0, no: 0 };
+  for (const r of reviews) {
+    if (WORTH_YES.test(r.text)) worth.yes++;
+    if (WORTH_NO.test(r.text)) worth.no++;
+  }
+
   return {
     booking,
     dogs,
+    worth,
     food: score(reviews, "food"),
     service: score(reviews, "service"),
     atmosphere: score(reviews, "atmosphere"),
@@ -144,7 +169,7 @@ export function factsOf(reviews: Review[]): Facts {
 }
 
 /** Goes up when the summary's shape changes. Old ones are rebuilt from what is already saved. */
-export const SUMMARY_VERSION = 2;
+export const SUMMARY_VERSION = 3;
 
 export type Summary = {
   v: number;
@@ -197,7 +222,9 @@ export function adjusted(rating: number | null, reviews: number | null, average:
 }
 
 /** Good food for the money: the food score, less half a star for every doubling of the price. */
-export function valueOf(quality: number | null, spend: Spend | null | undefined, usual: Usual | null): number | null {
+export function valueOf(quality: number | null, spend: Spend | null | undefined, usual: Usual | null, worth?: { yes: number; no: number }): number | null {
   if (quality === null || !spend || !usual || spend.currency !== usual.currency) return null;
-  return Math.round((quality - 0.5 * Math.log2(spend.typical / usual.amount)) * 100) / 100;
+  // What reviewers say about the price nudges it by up to 0.4 of a star. A handful of mentions barely moves it.
+  const said = worth ? (0.4 * (worth.yes - worth.no)) / (worth.yes + worth.no + 6) : 0;
+  return Math.round((quality - 0.5 * Math.log2(spend.typical / usual.amount) + said) * 100) / 100;
 }

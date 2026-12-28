@@ -948,10 +948,16 @@ function thePlace(more, place) {
   const far = gettingThere(more.spot ?? place);
   const dogs = f.dogs ?? { yes: 0, no: 0 };
   const asked = scores.length > 0 || !!(f.spend || f.noise || f.wait || f.parking || f.meal || f.booking);
+  const worth = f.worth ?? { yes: 0, no: 0 };
+  const worthText = [
+    worth.yes > 0 && `${n(worth.yes)} say good value or big portions`,
+    worth.no > 0 && `${n(worth.no)} say pricey or small portions`,
+  ].filter(Boolean).join(", ");
   const rows = [
     far && ["How far", `${far} from your pin`, null],
     hours && ["Today", `${hours.open === false ? "Closed right now. " : hours.open ? "Open now. " : ""}${hours.today}`, null],
     f.spend && ["Price", `${f.spend.label} a head${more.usuals ? `, ${more.usuals} ${more.usuals === 1 ? "usual" : "usuals"}` : ""}`, h("span", null, plural(f.spend.n, "answer"))],
+    worth.yes + worth.no >= 4 && ["Worth it?", worthText, h("span", null, "in reviews")],
     f.noise && ["Noise", f.noise.answer, of(f.noise)],
     f.wait && ["Wait", f.wait.answer, of(f.wait)],
     f.booking && ["Booking", f.booking.answer, of(f.booking)],

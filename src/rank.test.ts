@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildDishes, extraOf, specific, verdict } from "./rank.ts";
-import { dishKey, findQuote, latinShare, sentenceCase, sized } from "./text.ts";
+import { dishKey, findQuote, latinShare, mentions, sentenceCase, sized } from "./text.ts";
 import type { Group, Review, Tagged } from "./types.ts";
 
 const NOW = Date.parse("2026-12-01");
@@ -217,4 +217,80 @@ test("praise words are not part of a name, and readable quotes lead", () => {
   // The name shown drops the praise too.
   const named = buildDishes([review("Great ramen."), review("Great ramen again.")], [tag(0, "great ramen"), tag(1, "great ramen")], [], [], NOW);
   assert.equal(named.dishes[0].name, "Ramen");
+});
+
+test("veg, veggie, vegetarian and vegetable are one dish, and vegan is another", () => {
+  for (const name of ["Veg Thali", "veggie thali", "the vegetarian thali", "vegetable thalis"]) assert.equal(dishKey(name), dishKey("veg thali"), name);
+  assert.notEqual(dishKey("vegan thali"), dishKey("veg thali"));
+  assert.equal(dishKey("grilled veggies"), dishKey("grilled vegetables"));
+  // Counted together, under the spelling most reviewers used.
+  const reviews = [0, 1, 2, 3, 4, 5].map((i) => review(`Review ${i}: the veg thali, or vegetarian thali, was lovely.`));
+  const tagged = [tag(0, "veg thali"), tag(1, "veg thali"), tag(2, "Veg Thali"), tag(3, "veg thali"), tag(4, "vegetarian thali"), tag(5, "vegetarian thali")];
+  const { dishes } = buildDishes(reviews, tagged, [], [], NOW);
+  assert.deepEqual(dishes.map((d) => [d.name, d.fans]), [["Veg thali", 6]]);
+  // Vegetables with nothing else said are still an ingredient, not a pick.
+  assert.equal(extraOf({ name: "veggies", course: "side" }), "general");
+  assert.equal(extraOf({ name: "vegetables", course: "main" }), "general");
+});
+
+test("plurals that add es are the same dish", () => {
+  assert.equal(dishKey("club sandwiches"), dishKey("club sandwich"));
+  assert.equal(dishKey("bento boxes"), dishKey("bento box"));
+  assert.equal(dishKey("potato knishes"), dishKey("potato knish"));
+  assert.equal(dishKey("peaches and cream"), dishKey("peach and cream"));
+  // These only ever added an s.
+  assert.equal(dishKey("quiches"), dishKey("quiche"));
+  assert.equal(dishKey("ceviches"), dishKey("ceviche"));
+  assert.equal(dishKey("cakes"), dishKey("cake"));
+  // A word that ends in i takes an s like any other.
+  for (const [many, one] of [["thalis", "thali"], ["rotis", "roti"], ["mango lassis", "mango lassi"], ["aloo tikkis", "aloo tikki"]]) assert.equal(dishKey(many), dishKey(one), many);
+  assert.equal(dishKey("hummus"), "hummus");
+});
+
+test("a verdict comes with the sentence that says what it is about", () => {
+  // "It" is the dish named just before.
+  const thali = "Went for dinner with my wife. She taught us a bunch of things and we ordered the Thali plate each. It was DELICIOUS.";
+  assert.equal(findQuote(thali, "It was DELICIOUS", "thali plate"), "She taught us a bunch of things and we ordered the Thali plate each. It was DELICIOUS.");
+  // The model pointed at the sentence before the one that matters.
+  const diner = "We had a wonderful time at the diner! The big breakfast and pancakes that we had were great! Our server was funny.";
+  assert.equal(findQuote(diner, "had a wonderful time", "big breakfast"), "We had a wonderful time at the diner! The big breakfast and pancakes that we had were great!");
+  // The sentence already names the dish: nothing is added.
+  assert.equal(findQuote(diner, "pancakes that we had were great", "pancakes"), "The big breakfast and pancakes that we had were great!");
+  // The name isn't next to it: the phrase stands as it is, and it isn't said to name the dish.
+  const far = "I decided to get a sandwich. The place was busy. I have never had better shawarma in my life.";
+  assert.equal(findQuote(far, "never had better shawarma", "sandwich"), "I have never had better shawarma in my life.");
+  assert.equal(mentions("I have never had better shawarma in my life.", "sandwich"), false);
+});
+
+test("when the two sentences run long, the cut keeps the name in", () => {
+  const text = "It was a rainy tuesday and we had walked a long way through the market before we found the place and then " +
+    "we ordered the tantan ramen and the shoyu ramen along with the Zangi as a starter and some pops for the boys. " +
+    "Everything was top-notch, the taste, the service, and the quality were all excellent, and the staff were friendly and attentive throughout our whole long meal.";
+  const q = findQuote(text, "Everything was top-notch", "zangi")!;
+  assert.ok(q.length <= 224, String(q.length));
+  assert.ok(q.includes("the Zangi as a starter") && q.includes("Everything was top-notch"), q);
+});
+
+test("a name is found whether it is written as one word or two, and whatever the plural", () => {
+  assert.equal(mentions("We ordered crabcakes for the appetizer.", "crab cakes"), true);
+  assert.equal(mentions("Lastly, I ordered the 'god father' which the waiter recommended.", "Godfather"), true);
+  assert.equal(mentions("The shawarma platters are huge.", "shawarma plate"), true);
+  assert.equal(mentions("Delicious food, tiny sandwiches.", "sandwich"), true);
+  assert.equal(mentions("My wife enjoyed a vegetarian thali.", "veg thali"), true);
+  assert.equal(mentions("The service was quick.", "crab cakes"), false);
+  // Reworded by the model, and the reviewer wrote it as one word.
+  assert.equal(findQuote("The service was quick. We ordered crabcakes for the appetizer.", "loved the crab cakes so much", "crab cakes"), "We ordered crabcakes for the appetizer.");
+});
+
+test("quotes that name the dish come before the ones that don't", () => {
+  const reviews = [
+    review("Everything we tried was wonderful and we will be back.", { author: "A" }),
+    review("The zangi is crisp and juicy.", { author: "B" }),
+    review("Go for lunch. The zangi was fine.", { author: "C" }),
+  ];
+  const tagged = [tag(0, "zangi", "love", "Everything we tried was wonderful"), tag(1, "zangi", "love", "zangi is crisp"), tag(2, "zangi", "like", "zangi was fine")];
+  const { dishes } = buildDishes(reviews, tagged, [], [], NOW);
+  // The rave that never says "zangi" still shows, but last, behind even the lukewarm one that does.
+  assert.deepEqual(dishes[0].quotes.map((q) => q.author), ["B", "C", "A"]);
+  assert.equal(dishes[0].fans, 3);
 });

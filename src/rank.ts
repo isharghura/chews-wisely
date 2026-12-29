@@ -2,7 +2,7 @@
 // the model only says who talked about what, and this file does all the counting.
 
 import type { Head } from "./family.ts";
-import { dishKey, findQuote, latinShare, PRAISE, sentenceCase, sized, words } from "./text.ts";
+import { dishKey, findQuote, latinShare, mentions, PRAISE, sentenceCase, sized, words } from "./text.ts";
 import type { Course, Dish, Extra, Feel, Group, Photo, Quote, Review, Tagged, Topic, Verdict } from "./types.ts";
 
 const YEAR = 365 * 86_400_000;
@@ -76,7 +76,7 @@ const DRINKS = new Set([
 const DRINKS_PLACE = /\b(coffee|cafe|espresso|tea|bubble|boba|juice|smoothie|pub|gastropub|brewery|brewpub|taproom|winery|cocktail|beer|wine|sake|izakaya|lounge|distillery|(?<!(sushi|salad|snack|oyster|dessert|noodle|burger|raw) )bar)\b/;
 // One word that names an ingredient or a whole shelf of the menu, wherever you are.
 const ANYWHERE = new Set([
-  "chicken", "beef", "pork", "lamb", "fish", "shrimp", "prawn", "tofu", "paneer", "egg", "cheese", "veggy", "veggie", "vegetable",
+  "chicken", "beef", "pork", "lamb", "fish", "shrimp", "prawn", "tofu", "paneer", "egg", "cheese", "veg",
   "rice", "bread", "noodle", "salad", "soup", "sandwich", "pasta", "curry", "roll", "sushi",
 ]);
 
@@ -152,10 +152,12 @@ export function buildDishes(
       if (text) {
         // Best quotes first: raves, a readable length, recent.
         const length = text.length < 40 ? 2 : text.length > 180 ? 1 : 0;
+        // A quote that never says the dish's name is thin evidence for it. It waits behind the ones that do.
+        const unnamed = mentions(text, s.name) ? 0 : 15;
         quotes.push({
           text, author: r.author, rating: r.rating, date: r.date, link: r.link, feel: s.feel,
           // A quote the reader can't read goes after the ones they can.
-          order: later + RANK_OF[s.feel] * 10 + length * 2 + (1 - recency(r.date, now)) * 4 + (latinShare(text) < 0.7 ? 60 : 0),
+          order: later + RANK_OF[s.feel] * 10 + length * 2 + (1 - recency(r.date, now)) * 4 + unnamed + (latinShare(text) < 0.7 ? 60 : 0),
         });
       }
       if (s.feel === "love" || s.feel === "like") {

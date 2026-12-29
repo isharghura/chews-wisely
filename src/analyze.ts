@@ -16,7 +16,7 @@ export type Progress =
 export const REVIEWS_WANTED = 100;
 
 /** Goes up whenever the counting changes enough that places already read should be counted again. */
-export const VERSION = 9;
+export const VERSION = 10;
 
 /** Goes up when the prompt that tags reviews changes, so tags from the old prompt aren't reused. */
 export const TAGS_VERSION = 1;

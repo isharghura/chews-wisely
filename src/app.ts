@@ -755,7 +755,7 @@ app.get("/r/:slug", async (c) => {
   // Any "/r/whatever-<id>" opens this page, so search engines are told which address is the real one.
   const real = `${origin}${pathOf(place)}`;
   const rewriter = new HTMLRewriter()
-    .on("title", { element: (e) => void e.setInnerContent(`${title} · Chews Wisely`) })
+    .on("title", { element: (e) => void e.setInnerContent(`${title} | Chews Wisely`) })
     // Search results get the longer line, which names the dish. Share cards keep the short one: their title already has it.
     .on('meta[name="description"]', set(analysis ? describe(analysis) : card))
     .on('meta[property="og:title"]', set(title))

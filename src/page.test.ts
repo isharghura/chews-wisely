@@ -54,7 +54,7 @@ test("the page names the pick, the rest in order, and what to skip", () => {
   assert.match(html, /<span class="pos">2<\/span>.*Club sandwich.*<span class="pos">3<\/span>.*Milkshake/s);
   assert.match(html, /Skip<\/h2>.*Fish and chips.*4 complaints, 1 fan/s);
   assert.match(html, /Open all night<span>3 reviews<\/span>/);
-  assert.match(html, /100 of 5,210 Google reviews read · newest from Nov 2026/);
+  assert.match(html, /100 of 5,210 Google reviews read, newest from Nov 2026/);
 });
 
 test("a side or a sauce isn't listed among the dishes unless it is the pick", () => {

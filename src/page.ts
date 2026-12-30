@@ -67,7 +67,7 @@ function quotes(d: Dish, max: number): string {
   const list = d.quotes.slice(0, max);
   if (!list.length) return "";
   return `<div class="quotes">${list
-    .map((q) => `<blockquote><p>\u201c${esc(q.text)}\u201d</p><footer>${esc([q.author, q.rating ? `${q.rating} of 5` : "", monthYear(q.date)].filter(Boolean).join(" · "))}</footer></blockquote>`)
+    .map((q) => `<blockquote><p>\u201c${esc(q.text)}\u201d</p><footer>${esc([q.author, q.rating ? `${q.rating} of 5` : "", monthYear(q.date)].filter(Boolean).join(", "))}</footer></blockquote>`)
     .join("")}</div>`;
 }
 
@@ -82,7 +82,7 @@ export function answerHtml(a: Analysis): string {
     place.rating
       ? `<p class="quick"><span title="Rating on Google"><span class="stars" aria-hidden="true"><i style="width:${Math.max(0, Math.min(5, place.rating)) * 20}%"></i></span><b>${place.rating.toFixed(1)}</b>${place.reviews ? `<span class="n">(${n(place.reviews)})</span>` : ""}</span></p>`
       : "",
-    place.type || place.address ? `<p class="meta">${esc([place.type, place.address].filter(Boolean).join(" · "))}</p>` : "",
+    place.type || place.address ? `<p class="meta">${esc([place.type, place.address].filter(Boolean).join(", "))}</p>` : "",
     maps || place.address
       ? `<p class="go">${maps ? `<a href="${maps}" target="_blank" rel="noopener">Map</a>` : ""}${
           place.address ? `<a href="https://www.google.com/maps/dir/?api=1&amp;destination=${encodeURIComponent(`${place.name}, ${place.address}`)}" target="_blank" rel="noopener">Directions</a>` : ""
@@ -134,7 +134,7 @@ export function answerHtml(a: Analysis): string {
   out.push(
     `<div class="method"><p>${
       place.reviews && place.reviews > a.reviewsRead ? `${n(a.reviewsRead)} of ${n(place.reviews)} Google reviews read` : `${plural(a.reviewsRead, "Google review")} read`
-    }${a.newest ? ` · newest from ${monthYear(a.newest)}` : ""}</p></div>`,
+    }${a.newest ? `, newest from ${monthYear(a.newest)}` : ""}</p></div>`,
   );
   return out.join("");
 }

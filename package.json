@@ -1,6 +1,6 @@
 {
   "name": "chews-wisely",
-  "description": "Know what to get before you sit down: the dish people rave about at any restaurant, from its Google reviews.",
+  "description": "Free, open-source site that tells you what to order at a restaurant. Reads about 100 Google reviews and ranks the dishes people praise, with counts and quotes.",
   "license": "MIT",
   "private": true,
   "type": "module",

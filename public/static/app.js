@@ -348,7 +348,7 @@ const placeRow = (p, lead) =>
           : p.brief ? [p.type, cityOf(p.address) ?? p.address]
           // Search results keep the whole address, to tell two branches apart.
           : [p.address, stars(p)]
-        ).filter(Boolean).join(" · ")),
+        ).filter(Boolean).join(", ")),
         p.closed ? h("div", { class: "shut" }, "Temporarily closed") : p.open === false && h("div", { class: "shut" }, "Closed right now"),
         getLine(p),
       ),
@@ -363,7 +363,7 @@ const nameWords = (s) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toL
 
 async function showHome(q) {
   const me = view;
-  document.title = q ? `${q} · Chews Wisely` : "Chews Wisely: know what to get before you sit down";
+  document.title = q ? `${q} | Chews Wisely` : "Chews Wisely: know what to get before you sit down";
   const params = new URLSearchParams(location.search);
   // Long enough for a link out of Google Maps, which can be pasted in place of a name.
   const input = h("input", {
@@ -657,7 +657,7 @@ const locate = () =>
 
 async function showNear() {
   const me = view;
-  document.title = "Places near me · Chews Wisely";
+  document.title = "Places near me | Chews Wisely";
 
   // Coming back from a restaurant: the map should be where you left it.
   let back = null;
@@ -874,7 +874,7 @@ async function showNear() {
               thumb(d.photo),
               h("div", { class: "txt" },
                 h("div", { class: "name" }, d.name),
-                h("div", { class: "where" }, `${d.place.name} · ${n(d.backers)} of ${n(d.read)} reviews`),
+                h("div", { class: "where" }, `${d.place.name}, ${n(d.backers)} of ${n(d.read)} reviews`),
                 d.fit && h("div", { class: `fitnote ${d.fit.state === "y" ? "yes" : ""}` }, d.fit.note),
               ),
               h("span", { class: "walk" }, `${d.place.walk} min`),
@@ -1068,7 +1068,7 @@ function placeHead(place, extra, more = null, a = null) {
   return h("div", { class: "place" },
     h("h1", null, place.name),
     quickEl,
-    (place.type || place.address) && h("p", { class: "meta" }, [place.type, place.address].filter(Boolean).join(" · ")),
+    (place.type || place.address) && h("p", { class: "meta" }, [place.type, place.address].filter(Boolean).join(", ")),
     (maps || place.address) && h("p", { class: "go" },
       maps && h("a", { href: maps, target: "_blank", rel: "noopener" }, "Map"),
       place.address && h("a", { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${place.name}, ${place.address}`)}`, target: "_blank", rel: "noopener" }, "Directions"),
@@ -1199,7 +1199,7 @@ function outForToday(place) {
 }
 
 async function read(place, alreadyRunning, me) {
-  document.title = `${place.name} · Chews Wisely`;
+  document.title = `${place.name} | Chews Wisely`;
   const w = waiting();
   paint(topBar(place), placeHead(place), w.el);
   settle();
@@ -1270,7 +1270,7 @@ function quoteList(quotes, max) {
         h("p", null, `\u201c${q.text}\u201d`),
         h("footer", null,
           q.link ? h("a", { href: q.link, target: "_blank", rel: "noopener" }, q.author) : q.author,
-          [q.rating ? `${q.rating} of 5` : null, monthYear(q.date)].filter(Boolean).map((t) => ` · ${t}`),
+          [q.rating ? `${q.rating} of 5` : null, monthYear(q.date)].filter(Boolean).map((t) => `, ${t}`),
         ),
       ),
     ),
@@ -1479,7 +1479,7 @@ function thePlace(more) {
     // Google's own wording goes underneath, unless it would only say the same thing twice.
     hours && tile("Today", state?.text ?? hours.today, dayStrip(hours), state && !/^(closed|open 24 hours)$/i.test(hours.today.trim()) ? hours.today : null),
     f.spend && tile("Price a head", f.spend.label, spendCols(f.spend),
-      [plural(f.spend.n, "answer"), priceWord(more.usuals)].filter(Boolean).join(" · ")),
+      [plural(f.spend.n, "answer"), priceWord(more.usuals)].filter(Boolean).join(", ")),
     worth.yes + worth.no >= 4 && tile("Worth it?",
       worth.yes >= worth.no * 2 ? "Good value" : worth.no >= worth.yes * 2 ? "On the pricey side" : "Opinions split",
       h("span", { class: "split", "aria-hidden": "true" }, worth.yes > 0 && h("i", { class: "yes", style: `flex:${worth.yes}` }), worth.no > 0 && h("i", { class: "no", style: `flex:${worth.no}` })),
@@ -1510,7 +1510,7 @@ function thePlace(more) {
 function showAnalysis(a, canRefresh = false, more = null) {
   const place = a.place;
   const top = a.dishes[0];
-  document.title = top ? `At ${place.name}, get the ${lowerFirst(top.name)} · Chews Wisely` : `${place.name} · Chews Wisely`;
+  document.title = top ? `At ${place.name}, get the ${lowerFirst(top.name)} | Chews Wisely` : `${place.name} | Chews Wisely`;
   if (!a.sample) remember(place, a);
 
   const refresh = canRefresh
@@ -1583,8 +1583,8 @@ function showAnalysis(a, canRefresh = false, more = null) {
       place.reviews > a.reviewsRead && gauge(a.reviewsRead / place.reviews, true),
       h("p", null,
         place.reviews > a.reviewsRead ? `${n(a.reviewsRead)} of ${n(place.reviews)} Google reviews read` : `${plural(a.reviewsRead, "Google review")} read`,
-        a.newest ? ` · newest from ${monthYear(a.newest)}` : "",
-        ` · read ${dayMonth(a.createdAt)}`,
+        a.newest ? `, newest from ${monthYear(a.newest)}` : "",
+        `. Checked ${dayMonth(a.createdAt)}.`,
       ),
       h("details", null,
         h("summary", null, "How the counting works"),
